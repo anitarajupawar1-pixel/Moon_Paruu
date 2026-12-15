@@ -11,6 +11,7 @@ app.use(express.json({ limit: '16kb', strict: true }));
 const CHAT_MODEL = process.env.GEMINI_CHAT_MODEL || 'gemini-4-hydrogen';
 const LIVE_MODEL = 'gemini-4-live';
 const TTS_MODEL = 'gemini-3.8-flash-lite-tts';
+const TTS_FALLBACK_MODELS = ['gemini-3.8-flash-tts'];
 const TTS_VOICE = 'Leda';
 const HISTORY_TTL_MS = 2 * 60 * 60 * 1000;
 const MAX_SESSIONS = 500;
@@ -34,7 +35,16 @@ function createGeminiClient() {
   if (!apiKey) return null;
   return new GoogleGenAI({
     apiKey,
-    httpOptions: { apiVersion: 'v1beta', timeout: 30_000 },
+    httpOptions: { apiVersion: 'v1beta', timeout: 90_000 },
+  });
+}
+
+function createGeminiLiveClient() {
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  if (!apiKey) return null;
+  return new GoogleGenAI({
+    apiKey,
+    httpOptions: { apiVersion: 'v1alpha', timeout: 30_000 },
   });
 }
 
@@ -107,10 +117,30 @@ function liveSystemInstruction(turns) {
     : MOON_SYSTEM_INSTRUCTION;
 }
 
+function isQuotaExhausted(error) {
+  const status = Number(error?.status ?? error?.code);
+  const code = String(error?.code ?? '').toUpperCase();
+  const message = String(error?.message || '').toUpperCase();
+
+  return status === 429
+    || code.includes('RESOURCE_EXHAUSTED')
+    || code.includes('QUOTA_EXCEEDED')
+    || message.includes('RESOURCE_EXHAUSTED')
+    || message.includes('QUOTA_EXCEEDED');
+}
+
 function providerFailure(res, error) {
   const status = Number(error?.status ?? error?.code);
-  // Do not log provider request bodies, raw errors, or credential-bearing URLs.
-  console.error('Gemini request failed', Number.isFinite(status) ? `status=${status}` : 'status=unknown');
+  // Log only sanitized provider diagnostics; never log credentials or request bodies.
+  const safeMessage = String(error?.message || 'Unknown provider error')
+    .replace(/AIza[\w-]{20,}/g, '[REDACTED]')
+    .replace(/https?:\/\/\S+/gi, '[URL REDACTED]')
+    .slice(0, 240);
+  console.error('Gemini diagnostic:', {
+    status: Number.isFinite(status) ? status : 'unknown',
+    code: String(error?.code || '').slice(0, 60),
+    message: safeMessage,
+  });
   if (status === 429) {
     return res.status(429).json({ error: 'Gemini is temporarily rate-limiting requests. Please retry shortly.', code: 'GEMINI_RATE_LIMITED' });
   }
@@ -152,13 +182,37 @@ api.post('/moon/chat', rateLimit('chat', 30, 60_000), async (req, res) => {
       ...session.turns.map((turn) => ({ role: turn.role === 'user' ? 'user' : 'model', parts: [{ text: turn.text }] })),
       { role: 'user', parts: [{ text: message }] },
     ];
-    const result = await client.models.generateContent({
-      model: CHAT_MODEL,
-      contents,
-      config: { systemInstruction: MOON_SYSTEM_INSTRUCTION, maxOutputTokens: 1_024 },
-    });
+    let result;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        result = await client.models.generateContent({
+          model: CHAT_MODEL,
+          contents,
+          config: { systemInstruction: MOON_SYSTEM_INSTRUCTION, maxOutputTokens: 1_024 },
+        });
+        break;
+      } catch (error) {
+        const status = Number(error?.status || error?.code);
+        const retryable = status === 503 || status === 429;
+
+        if (!retryable || attempt === 2) throw error;
+
+        const delay = attempt === 0 ? 2_000 : 4_000;
+        console.warn(`Gemini chat retry ${attempt + 1}/2 after HTTP ${status}; waiting ${delay}ms.`);
+        await new Promise((resolve) => setTimeout(resolve, delay));
+      }
+    }
     const reply = typeof result.text === 'string' ? result.text.trim() : '';
     if (!reply) {
+      console.error('Gemini empty-response diagnostic:', {
+        promptBlockReason: result.promptFeedback?.blockReason || null,
+        candidates: (result.candidates || []).map((candidate) => ({
+          finishReason: candidate.finishReason || null,
+          partTypes: (candidate.content?.parts || []).map((part) =>
+            Object.keys(part).filter((key) => key !== 'text')
+          ),
+        })),
+      });
       return res.status(502).json({ error: 'Gemini returned no text. Please retry.', code: 'EMPTY_GEMINI_RESPONSE' });
     }
     session.turns.push({ role: 'user', text: message }, { role: 'assistant', text: reply });
@@ -180,7 +234,7 @@ api.post('/moon/live/token', rateLimit('live-token', 10, 60_000), async (req, re
   }
 
   try {
-    const client = createGeminiClient();
+    const client = createGeminiLiveClient();
     const token = await client.authTokens.create({
       config: {
         uses: 1,
@@ -205,7 +259,7 @@ api.post('/moon/live/token', rateLimit('live-token', 10, 60_000), async (req, re
       token: token.name,
       conversationId,
       model: LIVE_MODEL,
-      apiVersion: 'v1beta',
+      apiVersion: 'v1alpha',
       expiresAt: token.expireTime ?? new Date(Date.now() + 30 * 60_000).toISOString(),
       startSessionBefore: token.newSessionExpireTime ?? new Date(Date.now() + 60_000).toISOString(),
       uses: token.uses ?? 1,
@@ -219,32 +273,58 @@ api.post('/moon/tts', rateLimit('tts', 12, 60_000), async (req, res) => {
   if (!keyIsConfigured()) {
     return res.status(503).json({ error: 'Gemini setup is required on the server before voice generation can run.', code: 'GEMINI_NOT_CONFIGURED' });
   }
+
   const text = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
   const style = typeof req.body?.style === 'string' ? req.body.style.trim().slice(0, 160) : '';
+
   if (!text || text.length > 1_200) {
     return res.status(400).json({ error: 'Provide text between 1 and 1,200 characters.', code: 'INVALID_TEXT' });
   }
 
   try {
     const client = createGeminiClient();
-    const interaction = await client.interactions.create({
-      model: TTS_MODEL,
-      input: [{
-        type: 'user_input',
-        content: [{
-          type: 'text',
-          text,
-          ...(style ? { annotations: [{ type: 'speech_metadata', style }] } : {}),
-        }],
-      }],
-      response_format: { type: 'audio', mime_type: 'audio/wav' },
-      generation_config: { speech_config: [{ voice: TTS_VOICE }] },
-    });
-    const audioBase64 = interaction.output_audio?.data;
-    if (!audioBase64) {
-      return res.status(502).json({ error: 'Gemini returned no audio. Please retry.', code: 'EMPTY_TTS_RESPONSE' });
+    const models = [TTS_MODEL, ...TTS_FALLBACK_MODELS];
+
+    for (let i = 0; i < models.length; i += 1) {
+      const model = models[i];
+
+      try {
+        const interaction = await client.interactions.create({
+          model,
+          input: [{
+            type: 'user_input',
+            content: [{
+              type: 'text',
+              text,
+              ...(style ? { annotations: [{ type: 'speech_metadata', style }] } : {}),
+            }],
+          }],
+          response_format: { type: 'audio', mime_type: 'audio/wav' },
+          generation_config: { speech_config: [{ voice: TTS_VOICE }] },
+        });
+
+        const audioBase64 = interaction.output_audio?.data;
+        if (!audioBase64) {
+          return res.status(502).json({
+            error: 'Gemini returned no audio. Please retry.',
+            code: 'EMPTY_TTS_RESPONSE',
+          });
+        }
+
+        return res.json({
+          audioBase64,
+          mimeType: 'audio/wav',
+          voice: TTS_VOICE,
+          model,
+        });
+      } catch (error) {
+        if (i < models.length - 1 && isQuotaExhausted(error)) {
+          console.warn('Gemini TTS quota exhausted for ' + model + '; trying fallback.');
+          continue;
+        }
+        return providerFailure(res, error);
+      }
     }
-    return res.json({ audioBase64, mimeType: 'audio/wav', voice: TTS_VOICE, model: TTS_MODEL });
   } catch (error) {
     return providerFailure(res, error);
   }

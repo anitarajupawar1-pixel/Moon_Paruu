@@ -8,7 +8,7 @@ import {
 import { OrbitalGlobe } from './components/OrbitalGlobe';
 
 type Section = 'Overview' | 'Chat' | 'Live Mic' | 'Memory' | 'Voice & setup';
-type LocalMessage = { id: number; text: string; time: string };
+type LocalMessage = { id: number; role: 'user' | 'assistant'; text: string; time: string };
 
 const navItems: { label: Section; icon: typeof LayoutDashboard }[] = [
   { label: 'Overview', icon: LayoutDashboard },
@@ -16,6 +16,83 @@ const navItems: { label: Section; icon: typeof LayoutDashboard }[] = [
   { label: 'Live Mic', icon: AudioLines },
   { label: 'Memory', icon: Heart },
 ];
+
+let moonAudioContext: AudioContext | null = null;
+
+function unlockMoonAudio() {
+  try {
+    if (!moonAudioContext) {
+      moonAudioContext = new AudioContext();
+    }
+    if (moonAudioContext.state === 'suspended') {
+      void moonAudioContext.resume();
+    }
+  } catch (error) {
+    console.warn('MOON audio engine unavailable:', error);
+  }
+}
+
+async function speakReply(text: string) {
+  const context = moonAudioContext;
+  if (!context) {
+    console.warn('MOON audio engine was not unlocked by a user tap.');
+    return;
+  }
+
+  let remaining = text.trim();
+  const chunks: string[] = [];
+
+  while (remaining.length > 1200) {
+    let cut = remaining.lastIndexOf(' ', 1200);
+    if (cut < 600) cut = 1200;
+    chunks.push(remaining.slice(0, cut).trim());
+    remaining = remaining.slice(cut).trim();
+  }
+  if (remaining) chunks.push(remaining);
+
+  for (const chunk of chunks) {
+    try {
+      const response = await fetch('/api/moon/tts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text: chunk }),
+      });
+
+      if (!response.ok) {
+        console.warn('MOON TTS HTTP error:', response.status);
+        continue;
+      }
+
+      const data = await response.json();
+      if (!data.audioBase64) continue;
+
+      const binary = atob(data.audioBase64);
+      const bytes = new Uint8Array(binary.length);
+
+      for (let i = 0; i < binary.length; i++) {
+        bytes[i] = binary.charCodeAt(i);
+      }
+
+      await context.resume();
+      const audioBuffer = await context.decodeAudioData(bytes.buffer.slice(0));
+      const source = context.createBufferSource();
+      source.buffer = audioBuffer;
+      source.connect(context.destination);
+
+      await new Promise<void>((resolve) => {
+        source.onended = () => resolve();
+        try {
+          source.start(0);
+        } catch (error) {
+          console.warn('MOON audio start failed:', error);
+          resolve();
+        }
+      });
+    } catch (error) {
+      console.warn('MOON Leda voice playback unavailable:', error);
+    }
+  }
+}
 
 function useClock() {
   const [now, setNow] = useState(() => new Date());
@@ -29,6 +106,16 @@ function useClock() {
 function App() {
   const [section, setSection] = useState<Section>('Overview');
   const [messages, setMessages] = useState<LocalMessage[]>([]);
+  const [sending, setSending] = useState(false);
+  const [conversationId] = useState(() => {
+    const key = 'moonConversationId';
+    let id = window.localStorage.getItem(key);
+    if (!id) {
+      id = window.crypto.randomUUID();
+      window.localStorage.setItem(key, id);
+    }
+    return id;
+  });
   const [draft, setDraft] = useState('');
   const [notice, setNotice] = useState('');
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -38,14 +125,38 @@ function App() {
   const date = new Intl.DateTimeFormat('en', { weekday: 'long', month: 'long', day: 'numeric' }).format(now);
   const time = new Intl.DateTimeFormat('en', { hour: '2-digit', minute: '2-digit' }).format(now);
 
-  function submitDraft(event: FormEvent<HTMLFormElement>) {
+  async function submitDraft(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    unlockMoonAudio();
     const value = draft.trim();
-    if (!value) return;
-    setMessages((current) => [...current, { id: Date.now(), text: value, time: new Intl.DateTimeFormat('en', { hour: '2-digit', minute: '2-digit' }).format(new Date()) }]);
+    if (!value || sending) return;
+
+    const time = new Intl.DateTimeFormat('en', { hour: '2-digit', minute: '2-digit' }).format(new Date());
+    setMessages((current) => [...current, { id: Date.now(), role: 'user', text: value, time }]);
     setDraft('');
-    setNotice('Saved in this page only · Not sent to MOON');
-    window.setTimeout(() => setNotice(''), 4200);
+    setSending(true);
+    setNotice('MOON is thinking...');
+
+    try {
+      const response = await fetch('/api/moon/chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ message: value, conversationId }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || 'Gemini request failed.');
+      if (typeof data.reply !== 'string' || !data.reply.trim()) throw new Error('MOON returned an empty reply.');
+
+      const replyTime = new Intl.DateTimeFormat('en', { hour: '2-digit', minute: '2-digit' }).format(new Date());
+      setMessages((current) => [...current, { id: Date.now() + 1, role: 'assistant', text: data.reply, time: replyTime }]);
+      void speakReply(data.reply);
+      setNotice('');
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Could not reach MOON.';
+      setNotice('MOON connection error: ' + message);
+    } finally {
+      setSending(false);
+    }
   }
 
   function showSetupNotice(text = 'Gemini is not connected yet. No microphone or voice request was started.') {
@@ -103,7 +214,7 @@ function App() {
 
         <main className="page-content">
           {section === 'Overview' && <Overview now={now} date={date} greeting={greeting} onNavigate={changeSection} onSetup={() => changeSection('Voice & setup')} />}
-          {section === 'Chat' && <ChatView messages={messages} draft={draft} setDraft={setDraft} onSubmit={submitDraft} onSetup={() => changeSection('Voice & setup')} />}
+          {section === 'Chat' && <ChatView messages={messages} draft={draft} setDraft={setDraft} sending={sending} onSubmit={submitDraft} onSetup={() => changeSection('Voice & setup')} />}
           {section === 'Live Mic' && <LiveMicView onSetup={() => changeSection('Voice & setup')} onTry={() => showSetupNotice()} />}
           {section === 'Memory' && <MemoryView onSetup={() => changeSection('Voice & setup')} />}
           {section === 'Voice & setup' && <SetupView onRetry={() => showSetupNotice('Gemini setup is still pending. Add the supported server integration before retrying.') } />}
@@ -155,12 +266,12 @@ function Overview({ now, date, greeting, onNavigate, onSetup }: { now: Date; dat
   </>;
 }
 
-function ChatView({ messages, draft, setDraft, onSubmit, onSetup }: { messages: LocalMessage[]; draft: string; setDraft: (value: string) => void; onSubmit: (event: FormEvent<HTMLFormElement>) => void; onSetup: () => void }) {
-  return <div className="subpage chat-page"><div className="subpage-heading"><div><div className="eyebrow"><span className="eyebrow-line" />YOUR PRIVATE SPACE</div><h1>Chat with <em>MOON.</em></h1><p>One shared conversation is planned for Chat and Live Mic.</p></div><span className="setup-chip"><i /> GEMINI SETUP NEEDED</span></div>
-    <section className="panel chat-panel"><div className="chat-header"><span className="avatar-moon"><Moon size={16} /></span><div><strong>MOON</strong><small>Hindi · English &nbsp;·&nbsp; Gemini not connected</small></div><button className="text-button" onClick={onSetup}>Setup <ArrowUpRight size={14} /></button></div>
-      <div className="chat-log" aria-live="polite">{messages.length === 0 ? <div className="empty-conversation"><span className="empty-moon"><Moon size={26} /></span><h2>Your conversation begins here.</h2><p>Send a local preview note below. It will stay on this page and won’t reach an AI until Gemini is configured.</p><span className="empty-disclaimer"><LockKeyhole size={12} /> Nothing has been sent to an AI service</span></div> : <>{messages.map((message) => <div className="local-message" key={message.id}><div className="message-meta">YOU <span>{message.time}</span><span className="local-tag">LOCAL ONLY</span></div><div className="message-bubble">{message.text}</div></div>)}<div className="pending-response"><Moon size={14} /><span>MOON can reply when the Gemini text backend is connected.</span></div></>}</div>
-      <form className="composer" onSubmit={onSubmit}><textarea aria-label="Write a local note" placeholder="Write a note for MOON… (kept on this page)" value={draft} onChange={(e) => setDraft(e.target.value)} rows={2} /><div className="composer-bottom"><span><LockKeyhole size={12} /> Local preview · not transmitted</span><button className="send-button" type="submit" disabled={!draft.trim()}>Save note <Send size={14} /></button></div></form>
-    </section><p className="chat-footnote"><Sparkles size={13} /> MOON’s responses will follow the language and personality preferences in the project brief once a supported backend is configured.</p>
+function ChatView({ messages, draft, setDraft, sending, onSubmit, onSetup }: { messages: LocalMessage[]; draft: string; setDraft: (value: string) => void; sending: boolean; onSubmit: (event: FormEvent<HTMLFormElement>) => void | Promise<void>; onSetup: () => void }) {
+  return <div className="subpage chat-page"><div className="subpage-heading"><div><div className="eyebrow"><span className="eyebrow-line" />YOUR PRIVATE SPACE</div><h1>Chat with <em>MOON.</em></h1><p>One shared conversation is planned for Chat and Live Mic.</p></div><span className="setup-chip"><i /> GEMINI CONNECTED</span></div>
+    <section className="panel chat-panel"><div className="chat-header"><span className="avatar-moon"><Moon size={16} /></span><div><strong>MOON</strong><small>Hindi · English &nbsp;·&nbsp; Gemini chat</small></div><button className="text-button" onClick={onSetup}>Setup <ArrowUpRight size={14} /></button></div>
+      <div className="chat-log" aria-live="polite">{messages.length === 0 ? <div className="empty-conversation"><span className="empty-moon"><Moon size={26} /></span><h2>Your conversation begins here.</h2><p>Send a message below to talk with MOON.</p><span className="empty-disclaimer"><LockKeyhole size={12} /> Your conversation with MOON</span></div> : <>{messages.map((message) => <div className="local-message" key={message.id}><div className="message-meta">{message.role === 'user' ? 'YOU' : 'MOON'} <span>{message.time}</span></div><div className="message-bubble">{message.text}</div></div>)}{sending && <div className="pending-response"><Moon size={14} /><span>MOON is thinking...</span></div>}</>}</div>
+      <form className="composer" onSubmit={onSubmit}><textarea aria-label="Message MOON" placeholder="Write a message to MOON…" value={draft} onChange={(e) => setDraft(e.target.value)} rows={2} /><div className="composer-bottom"><span><LockKeyhole size={12} /> Sent securely through your MOON server</span><button className="send-button" type="submit" disabled={!draft.trim() || sending}>{sending ? 'Sending…' : 'Send'} <Send size={14} /></button></div></form>
+    </section><p className="chat-footnote"><Sparkles size={13} /> MOON replies through your configured Gemini text backend.</p>
   </div>;
 }
 

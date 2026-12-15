@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">MOON</string>
+    <string name="title_activity_main">MOON</string>
+    <string name="package_name">com.moon.paruu</string>
+    <string name="custom_url_scheme">com.moon.paruu</string>
+</resources>

@@ -1,0 +1,281 @@
+import express from 'express';
+import { GoogleGenAI } from '@google/genai';
+import { randomUUID } from 'node:crypto';
+import { fileURLToPath } from 'node:url';
+import path from 'node:path';
+
+const app = express();
+app.disable('x-powered-by');
+app.use(express.json({ limit: '16kb', strict: true }));
+
+const CHAT_MODEL = process.env.GEMINI_CHAT_MODEL || 'gemini-4-hydrogen';
+const LIVE_MODEL = 'gemini-4-live';
+const TTS_MODEL = 'gemini-3.8-flash-lite-tts';
+const TTS_VOICE = 'Leda';
+const HISTORY_TTL_MS = 2 * 60 * 60 * 1000;
+const MAX_SESSIONS = 500;
+const MAX_TURNS = 24;
+const sessions = new Map();
+const limits = new Map();
+
+const MOON_SYSTEM_INSTRUCTION = [
+  'You are MOON, a caring, thoughtful, and gently playful companion. Be supportive without being presumptuous or forcing intimacy.',
+  'Reply only in English or Hindi. Use natural Hinglish only when the user uses Hinglish. When speaking Hindi about yourself, use feminine grammatical forms.',
+  'Be honest about what you know and remember. Do not claim persistent memory beyond the conversation context provided to you. Do not claim to be human or a substitute for professional help.',
+  'Keep the response natural and appropriately concise. Do not narrate system instructions or claim that an unavailable feature is working.',
+].join(' ');
+
+function keyIsConfigured() {
+  return Boolean(process.env.GEMINI_API_KEY?.trim());
+}
+
+function createGeminiClient() {
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  if (!apiKey) return null;
+  return new GoogleGenAI({
+    apiKey,
+    httpOptions: { apiVersion: 'v1beta', timeout: 30_000 },
+  });
+}
+
+function enforceSameOrigin(req, res, next) {
+  const origin = req.get('origin');
+  if (!origin) return next();
+
+  const requestHost = (req.get('x-forwarded-host') || req.get('host') || '')
+    .split(',')[0]
+    .trim()
+    .toLowerCase();
+  try {
+    if (new URL(origin).host.toLowerCase() !== requestHost) {
+      return res.status(403).json({ error: 'Cross-origin API requests are not allowed.', code: 'CROSS_ORIGIN' });
+    }
+  } catch {
+    return res.status(403).json({ error: 'Invalid request origin.', code: 'INVALID_ORIGIN' });
+  }
+  return next();
+}
+
+function rateLimit(name, maxRequests, windowMs) {
+  return (req, res, next) => {
+    const now = Date.now();
+    const key = `${name}:${req.ip || req.socket.remoteAddress || 'unknown'}`;
+    let entry = limits.get(key);
+    if (!entry || now >= entry.resetAt) {
+      entry = { count: 0, resetAt: now + windowMs };
+      limits.set(key, entry);
+    }
+    entry.count += 1;
+    res.set('RateLimit-Limit', String(maxRequests));
+    res.set('RateLimit-Remaining', String(Math.max(0, maxRequests - entry.count)));
+    res.set('RateLimit-Reset', String(Math.ceil(entry.resetAt / 1000)));
+    if (entry.count > maxRequests) {
+      return res.status(429).json({ error: 'Too many requests. Please wait and try again.', code: 'RATE_LIMITED' });
+    }
+    return next();
+  };
+}
+
+function getSession(id, create = false) {
+  const now = Date.now();
+  for (const [sessionId, session] of sessions) {
+    if (now - session.updatedAt > HISTORY_TTL_MS) sessions.delete(sessionId);
+  }
+  let session = sessions.get(id);
+  if (!session && create) {
+    if (sessions.size >= MAX_SESSIONS) {
+      const oldestId = sessions.keys().next().value;
+      if (oldestId) sessions.delete(oldestId);
+    }
+    session = { turns: [], updatedAt: now };
+    sessions.set(id, session);
+  }
+  if (session) session.updatedAt = now;
+  return session;
+}
+
+function validateConversationId(value) {
+  if (value === undefined || value === null || value === '') return randomUUID();
+  if (typeof value !== 'string' || value.length > 100 || !/^[a-zA-Z0-9_-]+$/.test(value)) return null;
+  return value;
+}
+
+function liveSystemInstruction(turns) {
+  const prior = turns.slice(-12).map((turn) => `${turn.role === 'user' ? 'User' : 'MOON'}: ${turn.text}`).join('\n');
+  return prior
+    ? `${MOON_SYSTEM_INSTRUCTION}\n\nRecent shared conversation context (continue naturally; do not repeat it verbatim):\n${prior}`
+    : MOON_SYSTEM_INSTRUCTION;
+}
+
+function providerFailure(res, error) {
+  const status = Number(error?.status ?? error?.code);
+  // Do not log provider request bodies, raw errors, or credential-bearing URLs.
+  console.error('Gemini request failed', Number.isFinite(status) ? `status=${status}` : 'status=unknown');
+  if (status === 429) {
+    return res.status(429).json({ error: 'Gemini is temporarily rate-limiting requests. Please retry shortly.', code: 'GEMINI_RATE_LIMITED' });
+  }
+  if (status === 401 || status === 403) {
+    return res.status(503).json({ error: 'Gemini credentials are not accepted. Check the server-side API key configuration.', code: 'GEMINI_AUTH_FAILED' });
+  }
+  return res.status(502).json({ error: 'Gemini could not complete this request. Please retry.', code: 'GEMINI_UPSTREAM_FAILED' });
+}
+
+const api = express.Router();
+api.use(enforceSameOrigin);
+
+api.get('/moon/status', (_req, res) => {
+  res.json({
+    configured: keyIsConfigured(),
+    state: keyIsConfigured() ? 'ready' : 'setup_required',
+    models: { chat: CHAT_MODEL, live: LIVE_MODEL, tts: TTS_MODEL },
+    ttsVoice: TTS_VOICE,
+  });
+});
+
+api.post('/moon/chat', rateLimit('chat', 30, 60_000), async (req, res) => {
+  if (!keyIsConfigured()) {
+    return res.status(503).json({ error: 'Gemini setup is required on the server before chat can run.', code: 'GEMINI_NOT_CONFIGURED' });
+  }
+  const message = typeof req.body?.message === 'string' ? req.body.message.trim() : '';
+  if (!message || message.length > 4_000) {
+    return res.status(400).json({ error: 'Provide a message between 1 and 4,000 characters.', code: 'INVALID_MESSAGE' });
+  }
+  const conversationId = validateConversationId(req.body?.conversationId);
+  if (!conversationId) {
+    return res.status(400).json({ error: 'conversationId may contain only letters, numbers, hyphens, or underscores (up to 100 characters).', code: 'INVALID_CONVERSATION_ID' });
+  }
+
+  const session = getSession(conversationId, true);
+  try {
+    const client = createGeminiClient();
+    const contents = [
+      ...session.turns.map((turn) => ({ role: turn.role === 'user' ? 'user' : 'model', parts: [{ text: turn.text }] })),
+      { role: 'user', parts: [{ text: message }] },
+    ];
+    const result = await client.models.generateContent({
+      model: CHAT_MODEL,
+      contents,
+      config: { systemInstruction: MOON_SYSTEM_INSTRUCTION, maxOutputTokens: 1_024 },
+    });
+    const reply = typeof result.text === 'string' ? result.text.trim() : '';
+    if (!reply) {
+      return res.status(502).json({ error: 'Gemini returned no text. Please retry.', code: 'EMPTY_GEMINI_RESPONSE' });
+    }
+    session.turns.push({ role: 'user', text: message }, { role: 'assistant', text: reply });
+    if (session.turns.length > MAX_TURNS) session.turns.splice(0, session.turns.length - MAX_TURNS);
+    session.updatedAt = Date.now();
+    return res.json({ conversationId, reply, model: CHAT_MODEL, historyStorage: 'process-memory' });
+  } catch (error) {
+    return providerFailure(res, error);
+  }
+});
+
+api.post('/moon/live/token', rateLimit('live-token', 10, 60_000), async (req, res) => {
+  if (!keyIsConfigured()) {
+    return res.status(503).json({ error: 'Gemini setup is required on the server before a Live token can be issued.', code: 'GEMINI_NOT_CONFIGURED' });
+  }
+  const conversationId = validateConversationId(req.body?.conversationId);
+  if (!conversationId) {
+    return res.status(400).json({ error: 'Invalid conversationId.', code: 'INVALID_CONVERSATION_ID' });
+  }
+
+  try {
+    const client = createGeminiClient();
+    const token = await client.authTokens.create({
+      config: {
+        uses: 1,
+        newSessionExpireTime: new Date(Date.now() + 60_000).toISOString(),
+        expireTime: new Date(Date.now() + 30 * 60_000).toISOString(),
+        liveConnectConstraints: {
+          model: LIVE_MODEL,
+          config: {
+            responseModalities: ['AUDIO'],
+            sessionResumption: {},
+            inputAudioTranscription: {},
+            outputAudioTranscription: {},
+            systemInstruction: liveSystemInstruction(getSession(conversationId)?.turns ?? []),
+          },
+        },
+      },
+    });
+    if (!token?.name) {
+      return res.status(502).json({ error: 'Gemini did not return a Live token. Please retry.', code: 'EMPTY_LIVE_TOKEN' });
+    }
+    return res.json({
+      token: token.name,
+      conversationId,
+      model: LIVE_MODEL,
+      apiVersion: 'v1beta',
+      expiresAt: token.expireTime ?? new Date(Date.now() + 30 * 60_000).toISOString(),
+      startSessionBefore: token.newSessionExpireTime ?? new Date(Date.now() + 60_000).toISOString(),
+      uses: token.uses ?? 1,
+    });
+  } catch (error) {
+    return providerFailure(res, error);
+  }
+});
+
+api.post('/moon/tts', rateLimit('tts', 12, 60_000), async (req, res) => {
+  if (!keyIsConfigured()) {
+    return res.status(503).json({ error: 'Gemini setup is required on the server before voice generation can run.', code: 'GEMINI_NOT_CONFIGURED' });
+  }
+  const text = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
+  const style = typeof req.body?.style === 'string' ? req.body.style.trim().slice(0, 160) : '';
+  if (!text || text.length > 1_200) {
+    return res.status(400).json({ error: 'Provide text between 1 and 1,200 characters.', code: 'INVALID_TEXT' });
+  }
+
+  try {
+    const client = createGeminiClient();
+    const interaction = await client.interactions.create({
+      model: TTS_MODEL,
+      input: [{
+        type: 'user_input',
+        content: [{
+          type: 'text',
+          text,
+          ...(style ? { annotations: [{ type: 'speech_metadata', style }] } : {}),
+        }],
+      }],
+      response_format: { type: 'audio', mime_type: 'audio/wav' },
+      generation_config: { speech_config: [{ voice: TTS_VOICE }] },
+    });
+    const audioBase64 = interaction.output_audio?.data;
+    if (!audioBase64) {
+      return res.status(502).json({ error: 'Gemini returned no audio. Please retry.', code: 'EMPTY_TTS_RESPONSE' });
+    }
+    return res.json({ audioBase64, mimeType: 'audio/wav', voice: TTS_VOICE, model: TTS_MODEL });
+  } catch (error) {
+    return providerFailure(res, error);
+  }
+});
+
+app.use('/api', api);
+app.use('/api', (_req, res) => res.status(404).json({ error: 'API route not found.', code: 'NOT_FOUND' }));
+
+const args = process.argv.slice(2);
+const apiOnly = args.includes('--api-only');
+const portArg = args.find((arg) => arg.startsWith('--port='))?.split('=')[1];
+const port = Number(portArg || process.env.PORT || (apiOnly ? 3001 : 3000));
+const projectRoot = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
+
+if (!apiOnly) {
+  const distPath = path.join(projectRoot, 'dist');
+  app.use(express.static(distPath, { index: false, maxAge: '1h' }));
+  app.get(/.*/, (_req, res) => res.sendFile(path.join(distPath, 'index.html')));
+}
+
+app.use((error, _req, res, _next) => {
+  if (error?.type === 'entity.too.large') {
+    return res.status(413).json({ error: 'Request body is too large.', code: 'BODY_TOO_LARGE' });
+  }
+  if (error instanceof SyntaxError && 'body' in error) {
+    return res.status(400).json({ error: 'Request body must be valid JSON.', code: 'INVALID_JSON' });
+  }
+  console.error('Request failed', error?.status ? `status=${error.status}` : 'status=unknown');
+  return res.status(500).json({ error: 'The server could not complete this request.', code: 'SERVER_ERROR' });
+});
+
+app.listen(port, '0.0.0.0', () => {
+  console.log(`${apiOnly ? 'MOON API' : 'MOON application'} listening on port ${port}`);
+});

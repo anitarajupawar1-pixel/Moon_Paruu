@@ -25,3 +25,10 @@ A responsive companion control room for MOON: a cosmic, observatory-inspired das
 - `src/App.tsx` holds dashboard views and shared local UI state; `src/components/OrbitalGlobe.tsx` owns the animated canvas; `src/styles.css` owns responsive styling.
 - No external runtime AI, microphone, speech synthesis, or persistence is assumed. The present repository has no verified Gemini credentials or supported Gemini Live/TTS endpoint. Chat, Live Mic, and Gemini Leda audio states therefore remain clearly marked as setup-required; the browser does not call `speechSynthesis` or browser speech recognition.
 - Add `public/manus-routes.json` to declare the served `/` route before starting Preview.
+
+
+## Android package
+
+- Capacitor 8.7.1 wraps the existing Vite `dist/` assets in an Android WebView. `capacitor.config.ts` declares `com.moon.paruu`; the generated `android/` Gradle project is the native container.
+- `pnpm android:build` builds web assets, syncs them into Android, and runs Gradle `assembleDebug`. It produces an installable debug-signed APK; release signing and Play distribution are outside the current scope.
+- The app wrapper does not bundle the Express server, Gemini API key, or Gemini UI integration. Chat, Live Mic, and TTS remain setup-required/local-preview in the current dashboard.

@@ -9,3 +9,5 @@
 - No Gemini credentials or verified Gemini Live/TTS backend were supplied for this build. Do not fabricate assistant replies or claim live audio works. Chat composer interactions may be previewed locally with a clear non-transmission notice; Live Mic and audio are setup-required.
 - Optimize for keyboard access, mobile touch targets, reduced motion, and readable contrast.
 - Do not claim unpublished changes are live. Push changes to the specified GitHub repository only through the project repository connection/confirmation flow.
+
+- Provide an installable Android debug APK by packaging the existing dashboard with Capacitor; do not represent the WebView wrapper as a native Expo/React Native rewrite. Gemini credentials stay server-side and are never bundled in the APK. Release signing and Play Store upload require separate setup/authorization.

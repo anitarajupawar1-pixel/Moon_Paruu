@@ -83,7 +83,7 @@ async function start(options: LiveOptions) {
   try {
     options.onStatus?.('MOON se connect ho rahi hai');
 
-    const tokenResponse = await fetch('/api/moon/live/token', {
+    const tokenResponse = await fetch('https://moon-api-8lp6.onrender.com/api/moon/live/token', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ conversationId: options.conversationId, userName: options.userName }),

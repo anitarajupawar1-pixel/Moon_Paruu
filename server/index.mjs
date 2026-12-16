@@ -75,16 +75,37 @@ function enforceSameOrigin(req, res, next) {
     .split(',')[0]
     .trim()
     .toLowerCase();
+
+  const allowedAppOrigins = new Set([
+    'https://localhost',
+    'capacitor://localhost',
+  ]);
+
   try {
-    if (new URL(origin).host.toLowerCase() !== requestHost) {
+    const parsedOrigin = new URL(origin).origin;
+    const isAppOrigin = allowedAppOrigins.has(parsedOrigin);
+    const isSameOrigin = new URL(origin).host.toLowerCase() === requestHost;
+
+    if (!isAppOrigin && !isSameOrigin) {
       return res.status(403).json({ error: 'Cross-origin API requests are not allowed.', code: 'CROSS_ORIGIN' });
+    }
+
+    if (isAppOrigin) {
+      res.set('Access-Control-Allow-Origin', parsedOrigin);
+      res.set('Vary', 'Origin');
+    }
+
+    if (req.method === 'OPTIONS') {
+      res.set('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+      res.set('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+      return res.status(204).end();
     }
   } catch {
     return res.status(403).json({ error: 'Invalid request origin.', code: 'INVALID_ORIGIN' });
   }
+
   return next();
 }
-
 function rateLimit(name, maxRequests, windowMs) {
   return (req, res, next) => {
     const now = Date.now();

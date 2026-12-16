@@ -220,7 +220,7 @@ body.ready .head{pointer-events:auto}
   function showMsg(t,my){setCap(t,true);setTimeout(function(){afterTurn(my)},3500)}
   function speak(txt,my){
     setCap('Bol rahi hai');
-    fetch('/api/moon/tts',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:txt,style:'Keep Leda at a natural, normal conversational pace; speak clearly and warmly, with a friendly neutral tone. No laughter or romance unless Boss asks.'})})
+    fetch('https://moon-api-8lp6.onrender.com/api/moon/tts',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:txt,style:'Keep Leda at a natural, normal conversational pace; speak clearly and warmly, with a friendly neutral tone. No laughter or romance unless Boss asks.'})})
       .then(function(r){if(!r.ok)throw new Error('TTS '+r.status);return r.json()})
       .then(function(data){if(my!==gen)return;if(!data.audioBase64)throw new Error('Gemini audio missing');
         var raw=atob(data.audioBase64),bytes=new Uint8Array(raw.length);for(var i=0;i<raw.length;i++)bytes[i]=raw.charCodeAt(i);
@@ -236,7 +236,7 @@ body.ready .head{pointer-events:auto}
     try{ctl&&ctl.abort()}catch(x){}
     var my=++gen;busy=true;q.value='';typing();setCap('Soch rahi hai');
     hist.push('You: '+t);ctl=new AbortController();
-    fetch('/api/moon/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({message:t,conversationId:conversationId,userName:getUserName()}),signal:ctl.signal})
+    fetch('https://moon-api-8lp6.onrender.com/api/moon/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({message:t,conversationId:conversationId,userName:getUserName()}),signal:ctl.signal})
       .then(function(r){if(!r.ok)throw new Error('Chat '+r.status);return r.json()})
       .then(function(data){if(my!==gen)return;var txt=String(data.reply||'').trim();
         if(!txt){showMsg('Abhi jawab nahi de paa rahi',my);return}

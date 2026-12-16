@@ -129,6 +129,11 @@ body.ready .head{pointer-events:auto}
 .personal-actions{display:flex;justify-content:flex-end;gap:10px;margin-top:18px}
 .personal-actions button{padding:10px 16px;border:1px solid var(--line);border-radius:999px;background:transparent;color:var(--ivory);font:inherit}
 .personal-actions #savePersonal{border-color:var(--glow);background:rgba(53,191,255,.18)}
+#geminiOverlay{position:fixed;inset:0;z-index:21;display:none;place-items:center;padding:22px;background:rgba(0,4,14,.76);backdrop-filter:blur(12px)}
+#geminiOverlay.open{display:grid}
+.gemini-key-input{width:100%;box-sizing:border-box;padding:13px;border:1px solid var(--line);border-radius:10px;background:rgba(0,8,24,.8);color:var(--ivory);font:inherit;font-size:13px;outline:none}
+.gemini-key-input:focus{border-color:var(--glow)}
+#geminiKeyStatus{margin-top:10px;margin-bottom:0}
 </style>
 </head>
 <body>
@@ -162,6 +167,18 @@ body.ready .head{pointer-events:auto}
 <div class="personal-card"><h2 id="personalTitle">Personal Settings</h2><p>Choose the name MOON should use when speaking with you.</p>
 <input id="preferredName" type="text" maxlength="40" autocomplete="name" placeholder="Your preferred name" aria-label="Preferred name">
 <div class="personal-actions"><button id="cancelPersonal" type="button">Cancel</button><button id="savePersonal" type="button">Save</button></div></div></div>
+<div id="geminiOverlay" role="dialog" aria-modal="true" aria-labelledby="geminiTitle">
+<div class="personal-card">
+<h2 id="geminiTitle">Gemini API Settings</h2>
+<p>Apni Gemini API key yahan enter karein. Key isi device par save hogi.</p>
+<input id="geminiApiKey" class="gemini-key-input" type="password" autocomplete="off" placeholder="Paste Gemini API key" aria-label="Gemini API key">
+<p id="geminiKeyStatus">API key abhi save nahi hai.</p>
+<div class="personal-actions">
+<button id="removeGeminiKey" type="button">Remove</button>
+<button id="cancelGemini" type="button">Cancel</button>
+<button id="saveGemini" type="button">Save</button>
+</div>
+</div></div>
 <div id="nogl">3D view needs WebGL, which this browser has turned off.</div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
@@ -183,6 +200,15 @@ body.ready .head{pointer-events:auto}
   $('savePersonal').addEventListener('click',function(){var n=preferredName.value.trim().replace(/[\u0000-\u001f\u007f]/g,'').slice(0,40);try{if(n)localStorage.setItem(USER_NAME_KEY,n);else localStorage.removeItem(USER_NAME_KEY)}catch(x){}updateGreeting();closePersonalSettings();say('Personal name saved')});
   personalOverlay.addEventListener('click',function(e){if(e.target===personalOverlay)closePersonalSettings()});
   preferredName.addEventListener('keydown',function(e){if(e.key==='Enter')$('savePersonal').click();if(e.key==='Escape')closePersonalSettings()});
+  var GEMINI_KEY='moon.geminiApiKey',geminiOverlay=$('geminiOverlay'),geminiApiKey=$('geminiApiKey'),geminiKeyStatus=$('geminiKeyStatus');
+  function openGeminiSettings(){geminiApiKey.value='';geminiKeyStatus.textContent=localStorage.getItem(GEMINI_KEY)?'Gemini API key saved on this device.':'API key abhi save nahi hai.';geminiOverlay.classList.add('open');setTimeout(function(){geminiApiKey.focus()},50)}
+  function closeGeminiSettings(){geminiOverlay.classList.remove('open');geminiApiKey.value=''}
+  $('cancelGemini').addEventListener('click',closeGeminiSettings);
+  $('saveGemini').addEventListener('click',function(){var key=geminiApiKey.value.trim();if(!key){geminiKeyStatus.textContent='Pehle Gemini API key enter karein.';return}try{localStorage.setItem(GEMINI_KEY,key);geminiKeyStatus.textContent='Gemini API key saved on this device.';geminiApiKey.value='';setCap('Gemini API key saved',true)}catch(e){geminiKeyStatus.textContent='Save nahi ho paaya. Device storage check karein.'}});
+  $('removeGeminiKey').addEventListener('click',function(){localStorage.removeItem(GEMINI_KEY);geminiApiKey.value='';geminiKeyStatus.textContent='Gemini API key removed.'});
+  geminiOverlay.addEventListener('click',function(e){if(e.target===geminiOverlay)closeGeminiSettings()});
+  geminiApiKey.addEventListener('keydown',function(e){if(e.key==='Enter')$('saveGemini').click();if(e.key==='Escape')closeGeminiSettings()});
+
   var f=$("feed");
 
   /* ask bar */
@@ -220,11 +246,16 @@ body.ready .head{pointer-events:auto}
   function showMsg(t,my){setCap(t,true);setTimeout(function(){afterTurn(my)},3500)}
   function speak(txt,my){
     setCap('Bol rahi hai');
-    fetch('https://moon-api-8lp6.onrender.com/api/moon/tts',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:txt,style:'Keep Leda at a natural, normal conversational pace; speak clearly and warmly, with a friendly neutral tone. No laughter or romance unless Boss asks.'})})
-      .then(function(r){if(!r.ok)throw new Error('TTS '+r.status);return r.json()})
-      .then(function(data){if(my!==gen)return;if(!data.audioBase64)throw new Error('Gemini audio missing');
-        var raw=atob(data.audioBase64),bytes=new Uint8Array(raw.length);for(var i=0;i<raw.length;i++)bytes[i]=raw.charCodeAt(i);
-        var blob=new Blob([bytes],{type:'audio/wav'}),url=URL.createObjectURL(blob),a=new Audio(url);currentAudio=a;
+    var bridge=window.parent&&window.parent.MoonGemini;
+    if(!bridge){showMsg('Gemini module load nahi hua',my);return}
+    bridge.tts({text:txt,style:'Keep Leda at a natural, normal conversational pace; speak clearly and warmly, with a friendly neutral tone. No laughter or romance unless Boss asks.'})
+      .then(function(data){
+        if(my!==gen)return;
+        if(!data.audioBase64)throw new Error('Gemini audio missing');
+        var raw=atob(data.audioBase64),bytes=new Uint8Array(raw.length);
+        for(var i=0;i<raw.length;i++)bytes[i]=raw.charCodeAt(i);
+        var blob=new Blob([bytes],{type:data.mimeType||'audio/wav'}),url=URL.createObjectURL(blob),a=new Audio(url);
+        currentAudio=a;
         a.onended=function(){URL.revokeObjectURL(url);if(currentAudio===a)currentAudio=null;afterTurn(my)};
         a.onerror=function(){URL.revokeObjectURL(url);if(currentAudio===a)currentAudio=null;showMsg('Awaaz play nahi ho paayi',my)};
         a.play().catch(function(){showMsg('Awaaz play nahi ho paayi',my)});
@@ -235,13 +266,20 @@ body.ready .head{pointer-events:auto}
     try{if(currentAudio){currentAudio.pause();currentAudio=null}}catch(x){}
     try{ctl&&ctl.abort()}catch(x){}
     var my=++gen;busy=true;q.value='';typing();setCap('Soch rahi hai');
-    hist.push('You: '+t);ctl=new AbortController();
-    fetch('https://moon-api-8lp6.onrender.com/api/moon/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({message:t,conversationId:conversationId,userName:getUserName()}),signal:ctl.signal})
-      .then(function(r){if(!r.ok)throw new Error('Chat '+r.status);return r.json()})
-      .then(function(data){if(my!==gen)return;var txt=String(data.reply||'').trim();
+    hist.push('You: '+t);
+    var bridge=window.parent&&window.parent.MoonGemini;
+    if(!bridge){showMsg('Gemini module load nahi hua',my);return}
+    bridge.chat({message:t,conversationId:conversationId,userName:getUserName()})
+      .then(function(data){
+        if(my!==gen)return;
+        var txt=String(data.reply||'').trim();
         if(!txt){showMsg('Abhi jawab nahi de paa rahi',my);return}
         hist.push('MOON: '+txt);speak(txt,my);
-      }).catch(function(e){if(my!==gen||(e&&e.name==='AbortError'))return;showMsg('Connection mein dikkat hai. Dobara koshish karo.',my)});
+      }).catch(function(e){
+        if(my!==gen)return;
+        var message=String(e&&e.message||'');
+        showMsg(message.indexOf('API key')>=0?message:'Connection mein dikkat hai. Dobara koshish karo.',my);
+      });
   }
   function listen(){
     if(!live)return;
@@ -490,7 +528,7 @@ body.ready .head{pointer-events:auto}
   ITEMS.forEach(function(it,i){
     var q=document.createElement('button');q.type='button';q.className='pi';q.setAttribute('role','menuitem');
     q.innerHTML=it[1]+'<span>'+it[0]+'</span>';q.style.setProperty('--d',(.05+i*.05)+'s');
-    q.addEventListener('click',function(e){e.stopPropagation();setPop(false);if(it[0]==='Personal Settings')openPersonalSettings()});
+    q.addEventListener('click',function(e){e.stopPropagation();setPop(false);if(it[0]==='Personal Settings')openPersonalSettings();if(it[0]==='Settings')openGeminiSettings()});
     pop.appendChild(q)});
   var hb2=document.createElement('button');hb2.type='button';hb2.className='mb';hb2.setAttribute('aria-label','Menu');hb2.title='Menu';
   hb2.setAttribute('aria-haspopup','menu');hb2.setAttribute('aria-expanded','false');hb2.setAttribute('aria-controls','pop');

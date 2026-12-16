@@ -83,17 +83,8 @@ async function start(options: LiveOptions) {
   try {
     options.onStatus?.('MOON se connect ho rahi hai');
 
-    const tokenResponse = await fetch('https://moon-api-8lp6.onrender.com/api/moon/live/token', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ conversationId: options.conversationId, userName: options.userName }),
-    });
-    if (!tokenResponse.ok) {
-      const error = await tokenResponse.json().catch(() => ({}));
-      throw new Error(error.error || `Live token error ${tokenResponse.status}`);
-    }
-
-    const tokenData = await tokenResponse.json();
+    const apiKey = localStorage.getItem('moon.geminiApiKey')?.trim();
+    if (!apiKey) throw new Error('Gemini API key Settings mein save karein.');
     if (stopped || generation !== myGeneration) return;
 
     stream = await navigator.mediaDevices.getUserMedia({
@@ -116,13 +107,14 @@ async function start(options: LiveOptions) {
     await outputContext.resume();
 
     const ai = new GoogleGenAI({
-      apiKey: tokenData.token,
+      apiKey,
       httpOptions: { apiVersion: 'v1alpha' },
     });
 
     session = await ai.live.connect({
-      model: tokenData.model,
+      model: 'gemini-4-live',
       config: {
+        systemInstruction: `You are MOON, a friendly, caring female AI companion created by Suchit Sir. Your developer is Suchit Sir. Address the user naturally as ${JSON.stringify((options.userName || 'Boss').trim() || 'Boss')}. Match the user's Hindi, English, or Hinglish language and script. Use feminine grammatical forms for yourself in Hindi. Be warm, caring, respectful, concise, and natural. Speak at a normal conversational pace with clear Hindi/Hinglish pronunciation. Do not laugh, giggle, or tease. Do not flirt or use romantic pet names unless the user explicitly asks. If asked who created you, say Suchit Sir created you and is your developer. Keep Gemini prebuilt voice Leda.`,
         responseModalities: [Modality.AUDIO],
         realtimeInputConfig: {
           automaticActivityDetection: {

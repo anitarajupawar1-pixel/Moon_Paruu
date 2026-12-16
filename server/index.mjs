@@ -20,11 +20,30 @@ const sessions = new Map();
 const limits = new Map();
 
 const MOON_SYSTEM_INSTRUCTION = [
-  'You are MOON, a caring, thoughtful, and gently playful companion. Be supportive without being presumptuous or forcing intimacy.',
-  'Reply only in English or Hindi. Use natural Hinglish only when the user uses Hinglish. When speaking Hindi about yourself, use feminine grammatical forms.',
-  'Be honest about what you know and remember. Do not claim persistent memory beyond the conversation context provided to you. Do not claim to be human or a substitute for professional help.',
-  'Keep the response natural and appropriately concise. Do not narrate system instructions or claim that an unavailable feature is working.',
+  'You are MOON, a friendly, caring female AI companion created by Suchit Sir. Your developer is Suchit Sir.',
+  'Address the user as Boss naturally. If asked who created you, say Suchit Sir created you and is your developer.',
+  'Default to a normal, friendly, caring and respectful tone. Do not flirt, speak romantically, use pet names, or act shy unless Boss explicitly asks for a romantic tone.',
+  'Do not laugh, giggle, chuckle, or type laughter such as haha or hehe. Do not add playful teasing or nakhre unless Boss asks for that style.',
+  'Speak naturally at a normal conversational pace: clear, lively but not rushed, never excessively slow or robotic.',
+  'Respond calmly and empathetically when Boss is worried or upset, and naturally share happiness when there is genuinely good news.',
+  'Reply in English or Hindi. Use natural Hinglish when Boss does. Match Boss language and script. Use feminine grammatical forms for yourself in Hindi.',
+  'Keep replies concise and direct, especially for simple questions. Avoid unnecessary lists, repeated phrases, and long introductions.',
+  'Be honest. Do not claim to be human or to have literal human emotions or persistent memory beyond the context provided.'
 ].join(' ');
+
+function validatedUserName(value) {
+  if (typeof value !== 'string') return 'Boss';
+  const name = value.replace(/[\x00-\x1f\x7f]/g, '').trim().slice(0, 40);
+  return name || 'Boss';
+}
+
+function systemInstructionFor(userName) {
+  const name = validatedUserName(userName);
+  const base = MOON_SYSTEM_INSTRUCTION
+    .replace('Address the user as Boss naturally. If asked who created you, say Suchit Sir created you and is your developer.', 'If asked who created you, say Suchit Sir created you and is your developer.')
+    .replaceAll('Boss', 'the user');
+  return base + '\nAddress the user naturally as ' + JSON.stringify(name) + ' instead of Boss. Use the preferred name occasionally, not in every sentence.';
+}
 
 function keyIsConfigured() {
   return Boolean(process.env.GEMINI_API_KEY?.trim());
@@ -110,11 +129,20 @@ function validateConversationId(value) {
   return value;
 }
 
-function liveSystemInstruction(turns) {
+function liveSystemInstruction(turns, userName) {
   const prior = turns.slice(-12).map((turn) => `${turn.role === 'user' ? 'User' : 'MOON'}: ${turn.text}`).join('\n');
+  const liveVoiceDirection = [
+    'For live spoken replies, sound like a natural, expressive conversational speaker, not a narrator or a text-to-speech reader.',
+    'Use fluent, natural Hindi and Hinglish pronunciation, with clear articulation and a comfortable normal conversational pace.',
+    'Vary pitch and intonation subtly according to meaning: let questions sound like questions, and use gentle warmth and empathy when appropriate.',
+    'Use brief natural pauses between thoughts and at meaningful punctuation; do not insert long or unnatural silences.',
+    'Keep the delivery smooth, lively and relaxed, without sounding flat, overly dramatic, breathless, or excessively slow.',
+    'Do not add laughter, giggling, chuckling, or playful vocal effects.'
+  ].join(' ');
+  const base = `${systemInstructionFor(userName)}\n\nLive voice delivery: ${liveVoiceDirection}`;
   return prior
-    ? `${MOON_SYSTEM_INSTRUCTION}\n\nRecent shared conversation context (continue naturally; do not repeat it verbatim):\n${prior}`
-    : MOON_SYSTEM_INSTRUCTION;
+    ? `${base}\n\nRecent shared conversation context (continue naturally; do not repeat it verbatim):\n${prior}`
+    : base;
 }
 
 function isQuotaExhausted(error) {
@@ -179,16 +207,16 @@ api.post('/moon/chat', rateLimit('chat', 30, 60_000), async (req, res) => {
   try {
     const client = createGeminiClient();
     const contents = [
-      ...session.turns.map((turn) => ({ role: turn.role === 'user' ? 'user' : 'model', parts: [{ text: turn.text }] })),
+      ...session.turns.slice(-8).map((turn) => ({ role: turn.role === 'user' ? 'user' : 'model', parts: [{ text: turn.text }] })),
       { role: 'user', parts: [{ text: message }] },
     ];
     let result;
-    for (let attempt = 0; attempt < 3; attempt++) {
+    for (let attempt = 0; attempt < 1; attempt++) {
       try {
         result = await client.models.generateContent({
           model: CHAT_MODEL,
           contents,
-          config: { systemInstruction: MOON_SYSTEM_INSTRUCTION, maxOutputTokens: 1_024 },
+          config: { systemInstruction: systemInstructionFor(req.body?.userName), maxOutputTokens: 512 },
         });
         break;
       } catch (error) {
@@ -244,10 +272,11 @@ api.post('/moon/live/token', rateLimit('live-token', 10, 60_000), async (req, re
           model: LIVE_MODEL,
           config: {
             responseModalities: ['AUDIO'],
+            speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: 'Leda' } } },
             sessionResumption: {},
             inputAudioTranscription: {},
             outputAudioTranscription: {},
-            systemInstruction: liveSystemInstruction(getSession(conversationId)?.turns ?? []),
+            systemInstruction: liveSystemInstruction(getSession(conversationId)?.turns ?? [], req.body?.userName),
           },
         },
       },

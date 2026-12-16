@@ -1,0 +1,79 @@
+name: Build MOON Android APK
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 11.25.0
+
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK packages
+        run: |
+          yes | sdkmanager --licenses
+          sdkmanager "platforms;android-36" "build-tools;36.0.0"
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Decode signing key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.MOON_KEYSTORE_BASE64 }}
+        run: |
+          echo "$KEYSTORE_BASE64" | base64 --decode > android/app/moon-release-key.jks
+          test -s android/app/moon-release-key.jks
+
+      - name: Build web app
+        run: pnpm build
+
+      - name: Sync Capacitor
+        run: pnpm exec cap sync android
+
+      - name: Build signed Release APK
+        env:
+          MOON_STORE_FILE: ${{ github.workspace }}/android/app/moon-release-key.jks
+          MOON_KEYSTORE_PASSWORD: ${{ secrets.MOON_KEYSTORE_PASSWORD }}
+          MOON_KEY_ALIAS: ${{ secrets.MOON_KEY_ALIAS }}
+          MOON_KEY_PASSWORD: ${{ secrets.MOON_KEY_PASSWORD }}
+        run: |
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleRelease
+
+      - name: Upload MOON APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: MOON-Android-APK
+          path: android/app/build/outputs/apk/release/*.apk
+          if-no-files-found: error
+          retention-days: 30

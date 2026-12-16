@@ -5,3 +5,8 @@ dist/
 .env
 .env.*
 !.env.example
+
+# MOON private signing files
+*.jks
+*.keystore
+moon-keystore-base64.txt

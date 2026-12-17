@@ -131,6 +131,9 @@ body.ready .head{pointer-events:auto}
 .personal-actions #savePersonal{border-color:var(--glow);background:rgba(53,191,255,.18)}
 #geminiOverlay{position:fixed;inset:0;z-index:21;display:none;place-items:center;padding:22px;background:rgba(0,4,14,.76);backdrop-filter:blur(12px)}
 #geminiOverlay.open{display:grid}
+#updateOverlay{position:fixed;inset:0;z-index:22;display:none;place-items:center;padding:22px;background:rgba(0,4,14,.76);backdrop-filter:blur(12px)}
+#updateOverlay.open{display:grid}
+#moonUpdateStatus{overflow-wrap:anywhere;line-height:1.6}
 .gemini-key-input{width:100%;box-sizing:border-box;padding:13px;border:1px solid var(--line);border-radius:10px;background:rgba(0,8,24,.8);color:var(--ivory);font:inherit;font-size:13px;outline:none}
 .gemini-key-input:focus{border-color:var(--glow)}
 #geminiKeyStatus{margin-top:10px;margin-bottom:0}
@@ -179,6 +182,14 @@ body.ready .head{pointer-events:auto}
 <button id="saveGemini" type="button">Save</button>
 </div>
 </div></div>
+<div id="updateOverlay" role="dialog" aria-modal="true" aria-labelledby="updateTitle">
+<div class="personal-card">
+<h2 id="updateTitle">MOON App Update</h2>
+<p id="moonUpdateStatus">Latest version check karne ke liye button dabayein.</p>
+<div class="personal-actions">
+<button id="closeMoonUpdate" type="button">Close</button>
+<button id="checkMoonUpdate" type="button">Check & Install</button>
+</div></div></div>
 <div id="nogl">3D view needs WebGL, which this browser has turned off.</div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
@@ -208,6 +219,35 @@ body.ready .head{pointer-events:auto}
   $('removeGeminiKey').addEventListener('click',function(){localStorage.removeItem(GEMINI_KEY);geminiApiKey.value='';geminiKeyStatus.textContent='Gemini API key removed.'});
   geminiOverlay.addEventListener('click',function(e){if(e.target===geminiOverlay)closeGeminiSettings()});
   geminiApiKey.addEventListener('keydown',function(e){if(e.key==='Enter')$('saveGemini').click();if(e.key==='Escape')closeGeminiSettings()});
+  var updateOverlay=$('updateOverlay'),updateStatus=$('moonUpdateStatus'),updateButton=$('checkMoonUpdate');
+  function openMoonUpdate(){updateOverlay.classList.add('open');updateStatus.textContent='Latest MOON version check karein.'}
+  function closeMoonUpdate(){updateOverlay.classList.remove('open')}
+  $('closeMoonUpdate').addEventListener('click',closeMoonUpdate);
+  updateOverlay.addEventListener('click',function(e){if(e.target===updateOverlay)closeMoonUpdate()});
+  async function checkAndInstallMoon(){
+    updateButton.disabled=true;
+    updateStatus.textContent='GitHub par latest version check ho raha hai...';
+    try{
+      var r=await fetch('https://api.github.com/repos/anitarajupawar1-pixel/Moon_Paruu/releases/latest',{headers:{Accept:'application/vnd.github+json'}});
+      if(!r.ok)throw Error(r.status===404?'Abhi release publish nahi hua.':'GitHub check failed: '+r.status);
+      var release=await r.json();
+      if(!(release.assets||[]).some(function(a){return a.name==='MOON.apk'}))throw Error('Release mein MOON.apk nahi mila.');
+      updateStatus.textContent="Latest "+(release.tag_name||"version")+" download ho raha hai...";
+      var result=await new Promise(function(resolve,reject){
+        var timer=setTimeout(function(){window.removeEventListener("message",handler);reject(Error("Updater se response nahi mila."))},120000);
+        function handler(e){
+          if(e.origin!==location.origin||e.source!==window.parent||!e.data||e.data.type!=="MOON_UPDATE_RESULT")return;
+          clearTimeout(timer);window.removeEventListener("message",handler);
+          if(e.data.error)reject(Error(e.data.error));else resolve(e.data.result);
+        }
+        window.addEventListener("message",handler);
+        window.parent.postMessage({type:"MOON_UPDATE_INSTALL",url:"https://github.com/anitarajupawar1-pixel/Moon_Paruu/releases/latest/download/MOON.apk"},location.origin);
+      });
+      updateStatus.textContent=result&&result.status==="permission_required"?"Install unknown apps permission dein, phir dobara try karein.":"Download complete. Android installer mein Update confirm karein.";
+    }catch(e){updateStatus.textContent=e.message||'Update check nahi ho paaya.'}
+    finally{updateButton.disabled=false}
+  }
+  updateButton.addEventListener('click',checkAndInstallMoon);
 
   var f=$("feed");
 
@@ -515,7 +555,9 @@ body.ready .head{pointer-events:auto}
    ['Notes','<svg viewBox="0 0 24 24"><path d="M6 3.5h9l3.5 3.5v13.5H6z"/><path d="M15 3.5V7h3.5"/><path d="M9 11.5h6M9 15h6"/></svg>'],
    ['Songs','<svg viewBox="0 0 24 24"><path d="M9 18V6l10-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="16.5" cy="16" r="2.5"/></svg>'],
    ['Camera','<svg viewBox="0 0 24 24"><path d="M4 8h3l1.6-2.4h6.8L17 8h3v11H4z"/><circle cx="12" cy="13.2" r="3.6"/></svg>'],
-   ['Personal Settings','<svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.5"/><path d="M5 20c.8-3.5 3.1-5.2 7-5.2s6.2 1.7 7 5.2"/></svg>']];
+   ['Personal Settings','<svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.5"/><path d="M5 20c.8-3.5 3.1-5.2 7-5.2s6.2 1.7 7 5.2"/></svg>'],
+   ['App Update','<svg viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 17v4h16v-4"/></svg>']
+  ];
   var menu=$('menu'),headB=$('head'),mOpen=false,mbs=[];
   [].forEach(function(it,i){
     var b=document.createElement('button');b.type='button';b.className='mb';b.setAttribute('aria-label',it[0]);b.title=it[0];
@@ -528,7 +570,7 @@ body.ready .head{pointer-events:auto}
   ITEMS.forEach(function(it,i){
     var q=document.createElement('button');q.type='button';q.className='pi';q.setAttribute('role','menuitem');
     q.innerHTML=it[1]+'<span>'+it[0]+'</span>';q.style.setProperty('--d',(.05+i*.05)+'s');
-    q.addEventListener('click',function(e){e.stopPropagation();setPop(false);if(it[0]==='Personal Settings')openPersonalSettings();if(it[0]==='Settings')openGeminiSettings()});
+    q.addEventListener('click',function(e){e.stopPropagation();setPop(false);if(it[0]==='Personal Settings')openPersonalSettings();if(it[0]==='Settings')openGeminiSettings();if(it[0]==='App Update')openMoonUpdate()});
     pop.appendChild(q)});
   var hb2=document.createElement('button');hb2.type='button';hb2.className='mb';hb2.setAttribute('aria-label','Menu');hb2.title='Menu';
   hb2.setAttribute('aria-haspopup','menu');hb2.setAttribute('aria-expanded','false');hb2.setAttribute('aria-controls','pop');

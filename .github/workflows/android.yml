@@ -6,12 +6,11 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
     runs-on: ubuntu-latest
-
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -21,13 +20,11 @@ jobs:
         with:
           version: 11.25.0
 
-
       - name: Setup Node
         uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: pnpm
-
 
       - name: Setup Java
         uses: actions/setup-java@v4
@@ -37,8 +34,6 @@ jobs:
 
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
-        with:
-          packages: platform-tools
 
       - name: Install Android SDK packages
         run: |
@@ -61,6 +56,11 @@ jobs:
       - name: Sync Capacitor
         run: pnpm exec cap sync android
 
+      - name: Set MOON version
+        run: |
+          echo "MOON_VERSION_CODE=$((2 + GITHUB_RUN_NUMBER))" >> "$GITHUB_ENV"
+          echo "MOON_VERSION_NAME=1.0.$GITHUB_RUN_NUMBER" >> "$GITHUB_ENV"
+
       - name: Build signed Release APK
         env:
           MOON_STORE_FILE: ${{ github.workspace }}/android/app/moon-release-key.jks
@@ -72,10 +72,21 @@ jobs:
           chmod +x gradlew
           ./gradlew assembleRelease
 
+      - name: Prepare release APK
+        run: cp android/app/build/outputs/apk/release/app-release.apk MOON.apk
+
+      - name: Publish MOON GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: moon-${{ github.run_number }}
+          name: MOON v1.0.${{ github.run_number }}
+          make_latest: true
+          files: MOON.apk
+
       - name: Upload MOON APK
         uses: actions/upload-artifact@v4
         with:
           name: MOON-Android-APK
-          path: android/app/build/outputs/apk/release/*.apk
+          path: MOON.apk
           if-no-files-found: error
           retention-days: 30

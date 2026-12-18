@@ -263,7 +263,6 @@ body.ready .head{pointer-events:auto}
   $('plus').addEventListener('click',function(){say('Add files or photos')});
   $('sMusic').addEventListener('click',function(){say('Songs opened')});
   $('sMood').addEventListener('click',function(){say('Mood opened')});
-  $('sMem').addEventListener('click',function(){say('Memories opened')});
   $('sNotes').addEventListener('click',function(){say('Notes opened')});
   var sMic=$('sMic'),cap=$('cap');
   function micUI(on){mic.classList.toggle('on',on);sMic.classList.toggle('on',on);go.classList.toggle('on',on);sMic.setAttribute('aria-pressed',on);f.textContent=on?'Love is online':'Love is offline'}
@@ -646,5 +645,6 @@ body.ready .head{pointer-events:auto}
   document.addEventListener("visibilitychange",function(){if(!document.hidden)clock.getDelta()});
 })();
 </script>
+<script src="/moon-memory-ui.js"></script>
 </body>
 </html>

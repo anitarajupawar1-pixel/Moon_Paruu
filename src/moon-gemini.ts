@@ -1,4 +1,5 @@
 import { GoogleGenAI } from '@google/genai';
+import { getMemoryContext } from './moon-memory';
 
 const KEY_NAME = 'moon.geminiApiKey';
 const CHAT_MODEL = 'gemini-4-hydrogen';
@@ -21,7 +22,7 @@ const PERSONALITY = [
 
 function instruction(userName?: string): string {
   const name = (userName || 'Boss').replace(/[\x00-\x1f\x7f]/g, '').trim().slice(0, 40) || 'Boss';
-  return `${PERSONALITY} The user's saved preferred name is ${JSON.stringify(name)}. Remember this preferred name, but do not insert it into routine replies. Use it sparingly, only when it feels genuinely natural and meaningful.`;
+  return `${PERSONALITY} The user's saved preferred name is ${JSON.stringify(name)}. Remember this preferred name, but do not insert it into routine replies. Use it sparingly, only when it feels genuinely natural and meaningful. ${getMemoryContext()}`;
 }
 
 function getClient(): GoogleGenAI {

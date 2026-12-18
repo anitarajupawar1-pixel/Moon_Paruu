@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 import { registerPlugin } from "@capacitor/core";
 import "./moon-gemini";
 import "./live-audio";
+import "./moon-memory";
 
 const MoonUpdate = registerPlugin<any>("MoonUpdate");
 const UPDATE_URL = "https://github.com/anitarajupawar1-pixel/Moon_Paruu/releases/latest/download/MOON.apk";

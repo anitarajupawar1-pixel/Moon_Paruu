@@ -5,6 +5,7 @@ import "./live-audio";
 import "./moon-memory";
 
 const MoonUpdate = registerPlugin<any>("MoonUpdate");
+const MoonControl = registerPlugin<any>("MoonControl");
 const UPDATE_URL = "https://github.com/anitarajupawar1-pixel/Moon_Paruu/releases/latest/download/MOON.apk";
 
 export default function App() {
@@ -14,7 +15,43 @@ export default function App() {
     const handleMessage = async (event: MessageEvent) => {
       if (
         event.source !== frame.current?.contentWindow ||
-        event.origin !== window.location.origin ||
+        event.origin !== window.location.origin
+      ) return;
+
+      if (event.data?.type === "MOON_CONTROL_REQUEST") {
+        const { requestId, action, packageName, setting } = event.data;
+        try {
+          let result;
+
+          if (action === "openApp") {
+            if (typeof packageName !== "string" ||
+                !/^[a-zA-Z0-9_]+(\.[a-zA-Z0-9_]+)+$/.test(packageName)) {
+              throw new Error("Invalid app package name");
+            }
+            result = await MoonControl.openApp({ packageName });
+          } else if (action === "openSettings") {
+            if (!["wifi", "bluetooth", "sound", "display"].includes(setting)) {
+              throw new Error("Unsupported settings option");
+            }
+            result = await MoonControl.openSettings({ setting });
+          } else {
+            throw new Error("Unsupported phone control action");
+          }
+
+          frame.current?.contentWindow?.postMessage(
+            { type: "MOON_CONTROL_RESULT", requestId, result },
+            window.location.origin
+          );
+        } catch (error: any) {
+          frame.current?.contentWindow?.postMessage(
+            { type: "MOON_CONTROL_RESULT", requestId, error: error?.message || "Phone control failed" },
+            window.location.origin
+          );
+        }
+        return;
+      }
+
+      if (
         event.data?.type !== "MOON_UPDATE_INSTALL" ||
         event.data?.url !== UPDATE_URL
       ) return;

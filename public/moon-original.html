@@ -133,6 +133,11 @@ body.ready .head{pointer-events:auto}
 #geminiOverlay.open{display:grid}
 #updateOverlay{position:fixed;inset:0;z-index:22;display:none;place-items:center;padding:22px;background:rgba(0,4,14,.76);backdrop-filter:blur(12px)}
 #updateOverlay.open{display:grid}
+#phoneControlOverlay{position:fixed;inset:0;z-index:23;display:none;place-items:center;padding:22px;background:rgba(0,4,14,.76);backdrop-filter:blur(12px)}
+#phoneControlOverlay.open{display:grid}
+.phone-control-actions{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.phone-control-actions button{min-height:46px;padding:10px;border:1px solid var(--line);border-radius:12px;background:rgba(8,36,92,.35);color:var(--ivory);font:inherit}
+#phoneControlStatus{min-height:20px;margin:14px 0 0;color:var(--glow);font-size:12px;line-height:1.5}
 #moonUpdateStatus{overflow-wrap:anywhere;line-height:1.6}
 .gemini-key-input{width:100%;box-sizing:border-box;padding:13px;border:1px solid var(--line);border-radius:10px;background:rgba(0,8,24,.8);color:var(--ivory);font:inherit;font-size:13px;outline:none}
 .gemini-key-input:focus{border-color:var(--glow)}
@@ -190,6 +195,21 @@ body.ready .head{pointer-events:auto}
 <button id="closeMoonUpdate" type="button">Close</button>
 <button id="checkMoonUpdate" type="button">Check & Install</button>
 </div></div></div>
+<div id="phoneControlOverlay" role="dialog" aria-modal="true" aria-labelledby="phoneControlTitle">
+ <div class="personal-card">
+  <h2 id="phoneControlTitle">MOON Phone Control</h2>
+  <p>Boss, yahan se app khol sakti hoon ya phone ki settings screen dikha sakti hoon.</p>
+  <div class="phone-control-actions">
+   <button type="button" id="moonOpenWhatsApp">Open WhatsApp</button>
+   <button type="button" data-moon-setting="wifi">Wi-Fi Settings</button>
+   <button type="button" data-moon-setting="bluetooth">Bluetooth</button>
+   <button type="button" data-moon-setting="sound">Sound</button>
+   <button type="button" data-moon-setting="display">Display</button>
+  </div>
+  <p id="phoneControlStatus" aria-live="polite">Ready.</p>
+  <div class="personal-actions"><button type="button" id="closePhoneControl">Close</button></div>
+ </div>
+</div>
 <div id="nogl">3D view needs WebGL, which this browser has turned off.</div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
@@ -219,6 +239,32 @@ body.ready .head{pointer-events:auto}
   $('removeGeminiKey').addEventListener('click',function(){localStorage.removeItem(GEMINI_KEY);geminiApiKey.value='';geminiKeyStatus.textContent='Gemini API key removed.'});
   geminiOverlay.addEventListener('click',function(e){if(e.target===geminiOverlay)closeGeminiSettings()});
   geminiApiKey.addEventListener('keydown',function(e){if(e.key==='Enter')$('saveGemini').click();if(e.key==='Escape')closeGeminiSettings()});
+  var phoneControlOverlay=$('phoneControlOverlay'),phoneControlStatus=$('phoneControlStatus'),phoneControlRequest=0;
+  function sendPhoneControl(action,data,label){
+    var requestId='moon-'+(++phoneControlRequest);
+    phoneControlStatus.textContent=label+'...';
+    window.parent.postMessage(Object.assign({type:'MOON_CONTROL_REQUEST',requestId:requestId,action:action},data||{}),location.origin);
+  }
+  $('moonOpenWhatsApp').addEventListener('click',function(){
+    sendPhoneControl('openApp',{packageName:'com.whatsapp'},'WhatsApp khol rahi hoon');
+  });
+  document.querySelectorAll('[data-moon-setting]').forEach(function(b){
+    b.addEventListener('click',function(){
+      sendPhoneControl('openSettings',{setting:b.getAttribute('data-moon-setting')},b.textContent+' khol rahi hoon');
+    });
+  });
+  $('closePhoneControl').addEventListener('click',function(){phoneControlOverlay.classList.remove('open')});
+  phoneControlOverlay.addEventListener('click',function(e){
+    if(e.target===phoneControlOverlay)phoneControlOverlay.classList.remove('open');
+  });
+  window.addEventListener('message',function(e){
+    if(e.source!==window.parent||e.origin!==location.origin||e.data?.type!=='MOON_CONTROL_RESULT')return;
+    phoneControlStatus.textContent=e.data.error?'Nahi ho paaya: '+e.data.error:'Done, Boss. '+(e.data.result?.status||'Action complete');
+  });
+  function openPhoneControl(){
+    phoneControlStatus.textContent='Ready.';
+    phoneControlOverlay.classList.add('open');
+  }
   var updateOverlay=$('updateOverlay'),updateStatus=$('moonUpdateStatus'),updateButton=$('checkMoonUpdate');
   function openMoonUpdate(){updateOverlay.classList.add('open');updateStatus.textContent='Latest MOON version check karein.'}
   function closeMoonUpdate(){updateOverlay.classList.remove('open')}
@@ -555,6 +601,7 @@ body.ready .head{pointer-events:auto}
    ['Songs','<svg viewBox="0 0 24 24"><path d="M9 18V6l10-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="16.5" cy="16" r="2.5"/></svg>'],
    ['Camera','<svg viewBox="0 0 24 24"><path d="M4 8h3l1.6-2.4h6.8L17 8h3v11H4z"/><circle cx="12" cy="13.2" r="3.6"/></svg>'],
    ['Personal Settings','<svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.5"/><path d="M5 20c.8-3.5 3.1-5.2 7-5.2s6.2 1.7 7 5.2"/></svg>'],
+   ['Phone Control','Phone settings and apps'],
    ['App Update','<svg viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 17v4h16v-4"/></svg>']
   ];
   var menu=$('menu'),headB=$('head'),mOpen=false,mbs=[];
@@ -569,7 +616,7 @@ body.ready .head{pointer-events:auto}
   ITEMS.forEach(function(it,i){
     var q=document.createElement('button');q.type='button';q.className='pi';q.setAttribute('role','menuitem');
     q.innerHTML=it[1]+'<span>'+it[0]+'</span>';q.style.setProperty('--d',(.05+i*.05)+'s');
-    q.addEventListener('click',function(e){e.stopPropagation();setPop(false);if(it[0]==='Personal Settings')openPersonalSettings();if(it[0]==='Settings')openGeminiSettings();if(it[0]==='App Update')openMoonUpdate()});
+    q.addEventListener('click',function(e){e.stopPropagation();setPop(false);if(it[0]==='Personal Settings')openPersonalSettings();if(it[0]==='Settings')openGeminiSettings();if(it[0]==='App Update')openMoonUpdate();if(it[0]==='Phone Control')openPhoneControl()});
     pop.appendChild(q)});
   var hb2=document.createElement('button');hb2.type='button';hb2.className='mb';hb2.setAttribute('aria-label','Menu');hb2.title='Menu';
   hb2.setAttribute('aria-haspopup','menu');hb2.setAttribute('aria-expanded','false');hb2.setAttribute('aria-controls','pop');

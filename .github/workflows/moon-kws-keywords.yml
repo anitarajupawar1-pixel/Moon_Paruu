@@ -1,0 +1,65 @@
+name: MOON Wake Word Keywords
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-keywords:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout MOON
+        uses: actions/checkout@v4
+
+      - name: Checkout Sherpa ONNX
+        uses: actions/checkout@v4
+        with:
+          repository: k2-fsa/sherpa-onnx
+          ref: v2.0.4
+          path: sherpa-src
+
+      - name: Download KWS model
+        run: |
+          curl -L --fail --retry 3 -o kws-model.tar.bz2 \
+            https://github.com/k2-fsa/sherpa-onnx/releases/download/kws-models/sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01.tar.bz2
+          mkdir kws-model
+          tar -xjf kws-model.tar.bz2 -C kws-model
+
+      - name: Generate HEY MOON tokens
+        run: |
+          python -m pip install sentencepiece
+          MODEL_DIR="kws-model/sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01"
+          python - "$MODEL_DIR" <<'PY'
+          import sys
+          from pathlib import Path
+          import sentencepiece as spm
+
+          d = Path(sys.argv[1])
+          sp = spm.SentencePieceProcessor()
+          if not sp.load(str(d / "bpe.model")):
+              raise SystemExit("Could not load BPE model")
+
+          phrase = "HEY MOON"
+          pieces = sp.encode(phrase, out_type=str)
+          vocab = set((d / "tokens.txt").read_text().splitlines())
+          missing = [p for p in pieces if p not in vocab]
+          if missing:
+              raise SystemExit(f"Tokens missing from vocabulary: {missing}")
+
+          (d / "keywords.txt").write_text(" ".join(pieces) + "\n")
+          (d / "keywords_raw.txt").write_text(phrase + "\n")
+          print("Phrase:", phrase)
+          print("Tokens:", " ".join(pieces))
+          print("Vocabulary validation: OK")
+          PY
+
+      - name: Upload keyword files
+        uses: actions/upload-artifact@v4
+        with:
+          name: moon-hey-moon-kws-keywords
+          path: |
+            kws-model/sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01/keywords.txt
+            kws-model/sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01/keywords_raw.txt
+          if-no-files-found: error

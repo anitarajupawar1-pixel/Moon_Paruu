@@ -43,7 +43,7 @@ jobs:
 
           phrase = "HEY MOON"
           pieces = sp.encode(phrase, out_type=str)
-          vocab = set((d / "tokens.txt").read_text().splitlines())
+          vocab = {line.split()[0] for line in (d / "tokens.txt").read_text().splitlines() if line.split()}
           missing = [p for p in pieces if p not in vocab]
           if missing:
               raise SystemExit(f"Tokens missing from vocabulary: {missing}")

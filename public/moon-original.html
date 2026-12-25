@@ -135,6 +135,8 @@ body.ready .head{pointer-events:auto}
 #updateOverlay.open{display:grid}
 #phoneControlOverlay{position:fixed;inset:0;z-index:23;display:none;place-items:center;padding:22px;background:rgba(0,4,14,.76);backdrop-filter:blur(12px)}
 #phoneControlOverlay.open{display:grid}
+#wakeOverlay{position:fixed;inset:0;z-index:24;display:none;place-items:center;padding:22px;background:rgba(0,4,14,.76);backdrop-filter:blur(12px)}
+#wakeOverlay.open{display:grid}
 .phone-control-actions{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 .phone-control-actions button{min-height:46px;padding:10px;border:1px solid var(--line);border-radius:12px;background:rgba(8,36,92,.35);color:var(--ivory);font:inherit}
 #phoneControlStatus{min-height:20px;margin:14px 0 0;color:var(--glow);font-size:12px;line-height:1.5}
@@ -210,6 +212,18 @@ body.ready .head{pointer-events:auto}
   <div class="personal-actions"><button type="button" id="closePhoneControl">Close</button></div>
  </div>
 </div>
+<div id="wakeOverlay" role="dialog" aria-modal="true" aria-labelledby="wakeTitle">
+ <div class="personal-card">
+  <h2 id="wakeTitle">MOON Wake Word</h2>
+  <p>Phone locked hone par bhi “Hey MOON” sunne ke liye listener start karein. Iske liye microphone foreground notification active rahegi.</p>
+  <p id="wakeStatus" aria-live="polite">Ready. Listener band hai.</p>
+  <div class="personal-actions">
+   <button type="button" id="closeWake">Close</button>
+   <button type="button" id="stopWake">Stop</button>
+   <button type="button" id="startWake">Start</button>
+  </div>
+ </div>
+</div>
 <div id="nogl">3D view needs WebGL, which this browser has turned off.</div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
@@ -265,6 +279,22 @@ body.ready .head{pointer-events:auto}
     phoneControlStatus.textContent='Ready.';
     phoneControlOverlay.classList.add('open');
   }
+  var wakeOverlay=$('wakeOverlay'),wakeStatus=$('wakeStatus'),wakeRequest=0;
+  function sendWakeRequest(action){
+    var requestId='wake-'+(++wakeRequest);
+    wakeStatus.textContent=action==='start'?'Listener start ho raha hai...':'Listener stop ho raha hai...';
+    window.parent.postMessage({type:'MOON_WAKE_REQUEST',requestId:requestId,action:action},location.origin);
+  }
+  function openWakeWord(){wakeStatus.textContent='Ready. Listener band hai.';wakeOverlay.classList.add('open')}
+  $('startWake').addEventListener('click',function(){sendWakeRequest('start')});
+  $('stopWake').addEventListener('click',function(){sendWakeRequest('stop')});
+  $('closeWake').addEventListener('click',function(){wakeOverlay.classList.remove('open')});
+  wakeOverlay.addEventListener('click',function(e){if(e.target===wakeOverlay)wakeOverlay.classList.remove('open')});
+  window.addEventListener('message',function(e){
+    if(e.source!==window.parent||e.origin!==location.origin||e.data?.type!=='MOON_WAKE_RESULT')return;
+    if(e.data.error)wakeStatus.textContent='Error: '+e.data.error;
+    else wakeStatus.textContent=e.data.action==='start'?'Wake listener start request sent.':'Wake listener stop request sent.';
+  });
   var updateOverlay=$('updateOverlay'),updateStatus=$('moonUpdateStatus'),updateButton=$('checkMoonUpdate');
   function openMoonUpdate(){updateOverlay.classList.add('open');updateStatus.textContent='Latest MOON version check karein.'}
   function closeMoonUpdate(){updateOverlay.classList.remove('open')}
@@ -602,6 +632,7 @@ body.ready .head{pointer-events:auto}
    ['Camera','<svg viewBox="0 0 24 24"><path d="M4 8h3l1.6-2.4h6.8L17 8h3v11H4z"/><circle cx="12" cy="13.2" r="3.6"/></svg>'],
    ['Personal Settings','<svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.5"/><path d="M5 20c.8-3.5 3.1-5.2 7-5.2s6.2 1.7 7 5.2"/></svg>'],
    ['Phone Control','Phone settings and apps'],
+    ['Wake Word','Hey MOON hands-free listener'],
    ['App Update','<svg viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 17v4h16v-4"/></svg>']
   ];
   var menu=$('menu'),headB=$('head'),mOpen=false,mbs=[];
@@ -616,7 +647,7 @@ body.ready .head{pointer-events:auto}
   ITEMS.forEach(function(it,i){
     var q=document.createElement('button');q.type='button';q.className='pi';q.setAttribute('role','menuitem');
     q.innerHTML=it[1]+'<span>'+it[0]+'</span>';q.style.setProperty('--d',(.05+i*.05)+'s');
-    q.addEventListener('click',function(e){e.stopPropagation();setPop(false);if(it[0]==='Personal Settings')openPersonalSettings();if(it[0]==='Settings')openGeminiSettings();if(it[0]==='App Update')openMoonUpdate();if(it[0]==='Phone Control')openPhoneControl()});
+    q.addEventListener('click',function(e){e.stopPropagation();setPop(false);if(it[0]==='Personal Settings')openPersonalSettings();if(it[0]==='Settings')openGeminiSettings();if(it[0]==='App Update')openMoonUpdate();if(it[0]==='Phone Control')openPhoneControl();if(it[0]==='Wake Word')openWakeWord()});
     pop.appendChild(q)});
   var hb2=document.createElement('button');hb2.type='button';hb2.className='mb';hb2.setAttribute('aria-label','Menu');hb2.title='Menu';
   hb2.setAttribute('aria-haspopup','menu');hb2.setAttribute('aria-expanded','false');hb2.setAttribute('aria-controls','pop');

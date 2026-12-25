@@ -6,6 +6,7 @@ import "./moon-memory";
 
 const MoonUpdate = registerPlugin<any>("MoonUpdate");
 const MoonControl = registerPlugin<any>("MoonControl");
+const MoonWake = registerPlugin<any>("MoonWake");
 const UPDATE_URL = "https://github.com/anitarajupawar1-pixel/Moon_Paruu/releases/latest/download/MOON.apk";
 
 export default function App() {
@@ -51,6 +52,25 @@ export default function App() {
         return;
       }
 
+      if (event.data?.type === "MOON_WAKE_REQUEST") {
+        const { requestId, action } = event.data;
+        try {
+          if (action === "start") await MoonWake.startListening();
+          else if (action === "stop") await MoonWake.stopListening();
+          else throw new Error("Unsupported wake action");
+          frame.current?.contentWindow?.postMessage(
+            { type: "MOON_WAKE_RESULT", requestId, action, status: "success" },
+            window.location.origin
+          );
+        } catch (error: any) {
+          frame.current?.contentWindow?.postMessage(
+            { type: "MOON_WAKE_RESULT", requestId, action, error: error?.message || "Wake service failed" },
+            window.location.origin
+          );
+        }
+        return;
+      }
+
       if (
         event.data?.type !== "MOON_UPDATE_INSTALL" ||
         event.data?.url !== UPDATE_URL
@@ -71,7 +91,17 @@ export default function App() {
     };
 
     window.addEventListener("message", handleMessage);
-    return () => window.removeEventListener("message", handleMessage);
+    let wakeListener: { remove: () => Promise<void> } | undefined;
+    MoonWake.addListener("wakeDetected", (data: any) => {
+      frame.current?.contentWindow?.postMessage(
+        { type: "MOON_WAKE_DETECTED", keyword: data?.keyword || "Hey MOON" },
+        window.location.origin
+      );
+    }).then((listener: any) => { wakeListener = listener; });
+    return () => {
+      window.removeEventListener("message", handleMessage);
+      wakeListener?.remove();
+    };
   }, []);
 
   return (

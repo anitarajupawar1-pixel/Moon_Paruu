@@ -8,6 +8,7 @@ public class MainActivity extends BridgeActivity {
     public void onCreate(Bundle savedInstanceState) {
         registerPlugin(MoonUpdatePlugin.class);
         registerPlugin(MoonControlPlugin.class);
+        registerPlugin(MoonWakePlugin.class);
         super.onCreate(savedInstanceState);
     }
 }

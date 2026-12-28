@@ -202,10 +202,11 @@ body.ready .head{pointer-events:auto}
 <div id="updateOverlay" role="dialog" aria-modal="true" aria-labelledby="updateTitle">
 <div class="personal-card">
 <h2 id="updateTitle">MOON App Update</h2>
-<p id="moonUpdateStatus">Latest version check karne ke liye button dabayein.</p>
+<p id="moonUpdateStatus">Latest version check ho raha hai...</p>
 <div class="personal-actions">
 <button id="closeMoonUpdate" type="button">Close</button>
-<button id="checkMoonUpdate" type="button">Check & Install</button>
+<button id="checkMoonUpdate" type="button">Check for Update</button>
+<button id="installMoonUpdate" type="button" hidden disabled>Install Now</button>
 </div></div></div>
 <div id="phoneControlOverlay" role="dialog" aria-modal="true" aria-labelledby="phoneControlTitle">
  <div class="personal-card">
@@ -368,35 +369,145 @@ body.ready .head{pointer-events:auto}
     if(e.data.error)wakeStatus.textContent='Error: '+e.data.error;
     else wakeStatus.textContent=e.data.action==='start'?'Wake listener start request sent.':'Wake listener stop request sent.';
   });
-  var updateOverlay=$('updateOverlay'),updateStatus=$('moonUpdateStatus'),updateButton=$('checkMoonUpdate');
-  function openMoonUpdate(){updateOverlay.classList.add('open');updateStatus.textContent='Latest MOON version check karein.'}
+  var updateOverlay=$('updateOverlay');
+  var updateStatus=$('moonUpdateStatus');
+  var updateButton=$('checkMoonUpdate');
+  var installButton=$('installMoonUpdate');
+  var updateCheckInFlight=null;
+  var pendingUpdateVersion=null;
+  var updateStartupChecked=false;
+
+  function openMoonUpdate(){
+    updateOverlay.classList.add('open');
+    if(pendingUpdateVersion){
+      updateStatus.textContent='MOON update v'+pendingUpdateVersion+' install ke liye ready hai.';
+      installButton.hidden=false;
+      installButton.disabled=false;
+    }else{
+      updateStatus.textContent='Latest MOON version check karein.';
+    }
+  }
   function closeMoonUpdate(){updateOverlay.classList.remove('open')}
   $('closeMoonUpdate').addEventListener('click',closeMoonUpdate);
-  updateOverlay.addEventListener('click',function(e){if(e.target===updateOverlay)closeMoonUpdate()});
-  async function checkAndInstallMoon(){
-    updateButton.disabled=true;
-    updateStatus.textContent='GitHub par latest version check ho raha hai...';
-    try{
-      var r=await fetch('https://api.github.com/repos/anitarajupawar1-pixel/Moon_Paruu/releases/latest',{headers:{Accept:'application/vnd.github+json'}});
-      if(!r.ok)throw Error(r.status===404?'Abhi release publish nahi hua.':'GitHub check failed: '+r.status);
-      var release=await r.json();
-      if(!(release.assets||[]).some(function(a){return a.name==='MOON.apk'}))throw Error('Release mein MOON.apk nahi mila.');
-      updateStatus.textContent="Latest "+(release.tag_name||"version")+" download ho raha hai...";
-      var result=await new Promise(function(resolve,reject){
-        var timer=setTimeout(function(){window.removeEventListener("message",handler);reject(Error("Updater se response nahi mila."))},120000);
-        function handler(e){
-          if(e.origin!==location.origin||e.source!==window.parent||!e.data||e.data.type!=="MOON_UPDATE_RESULT")return;
-          clearTimeout(timer);window.removeEventListener("message",handler);
-          if(e.data.error)reject(Error(e.data.error));else resolve(e.data.result);
-        }
-        window.addEventListener("message",handler);
-        window.parent.postMessage({type:"MOON_UPDATE_INSTALL",url:"https://github.com/anitarajupawar1-pixel/Moon_Paruu/releases/latest/download/MOON.apk"},location.origin);
-      });
-      updateStatus.textContent=result&&result.status==="permission_required"?"Install unknown apps permission dein, phir dobara try karein.":"Download complete. Android installer mein Update confirm karein.";
-    }catch(e){updateStatus.textContent=e.message||'Update check nahi ho paaya.'}
-    finally{updateButton.disabled=false}
+  updateOverlay.addEventListener('click',function(e){
+    if(e.target===updateOverlay)closeMoonUpdate();
+  });
+
+  function moonNativeUpdateRequest(type,responseType,payload,timeoutMs){
+    return new Promise(function(resolve,reject){
+      var done=false;
+      var timer=setTimeout(function(){
+        finish(Error('MOON updater se response nahi mila.'));
+      },timeoutMs||180000);
+
+      function cleanup(){
+        clearTimeout(timer);
+        window.removeEventListener('message',handler);
+      }
+      function finish(error,result){
+        if(done)return;
+        done=true;
+        cleanup();
+        if(error)reject(error);
+        else resolve(result);
+      }
+      function handler(e){
+        if(e.origin!==location.origin||
+           e.source!==window.parent||
+           !e.data||
+           e.data.type!==responseType)return;
+        if(e.data.error)finish(Error(e.data.error));
+        else finish(null,e.data.result);
+      }
+
+      window.addEventListener('message',handler);
+      window.parent.postMessage(
+        Object.assign({type:type},payload||{}),
+        location.origin
+      );
+    });
   }
-  updateButton.addEventListener('click',checkAndInstallMoon);
+
+  async function checkMoonUpdate(){
+    if(updateCheckInFlight)return updateCheckInFlight;
+
+    updateCheckInFlight=(async function(){
+      updateButton.disabled=true;
+      updateStatus.textContent='Installed version aur latest release check ho raha hai...';
+
+      try{
+        var result=await moonNativeUpdateRequest(
+          'MOON_UPDATE_CHECK',
+          'MOON_UPDATE_CHECK_RESULT',
+          {},
+          240000
+        );
+
+        if(result.status==='up_to_date'){
+          pendingUpdateVersion=null;
+          installButton.hidden=true;
+          updateStatus.textContent='MOON latest version par hai. Koi update zaroori nahi.';
+        }else if(result.status==='downloaded'){
+          pendingUpdateVersion=String(result.versionCode);
+          installButton.hidden=false;
+          installButton.disabled=false;
+          updateStatus.textContent=
+            'MOON v'+result.versionName+' download complete. Install Now dabayein.';
+        }else{
+          throw Error('Updater ka unexpected response mila.');
+        }
+        return result;
+      }catch(e){
+        updateStatus.textContent=e.message||'Update check nahi ho paaya.';
+        throw e;
+      }finally{
+        updateButton.disabled=false;
+        updateCheckInFlight=null;
+      }
+    })();
+
+    return updateCheckInFlight;
+  }
+
+  async function installMoonUpdate(){
+    if(!pendingUpdateVersion)return;
+    installButton.disabled=true;
+    updateStatus.textContent='Android installer open ho raha hai...';
+
+    try{
+      var result=await moonNativeUpdateRequest(
+        'MOON_UPDATE_INSTALL',
+        'MOON_UPDATE_INSTALL_RESULT',
+        {versionCode:pendingUpdateVersion},
+        30000
+      );
+
+      if(result.status==='permission_required'){
+        updateStatus.textContent='Install unknown apps permission enable karein. Phir MOON mein Install Now dobara dabayein.';
+        installButton.disabled=false;
+      }else if(result.status==='installer_opened'){
+        updateStatus.textContent='Android installer open ho gaya. Update confirm karein.';
+      }else{
+        throw Error('Installer ka unexpected response mila.');
+      }
+    }catch(e){
+      updateStatus.textContent=e.message||'Installer open nahi ho paaya.';
+      installButton.disabled=false;
+    }
+  }
+
+  updateButton.addEventListener('click',function(){
+    checkMoonUpdate().catch(function(){});
+  });
+  installButton.addEventListener('click',installMoonUpdate);
+
+  window.addEventListener('load',function(){
+    if(updateStartupChecked)return;
+    updateStartupChecked=true;
+    setTimeout(function(){
+      checkMoonUpdate().catch(function(){});
+    },1800);
+  });
 
   var f=$("feed");
 

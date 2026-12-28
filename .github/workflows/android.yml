@@ -75,13 +75,22 @@ jobs:
       - name: Prepare release APK
         run: cp android/app/build/outputs/apk/release/app-release.apk MOON.apk
 
+      - name: Prepare update metadata
+        run: |
+          printf '{"versionCode":%s,"versionName":"%s","sha256":"%s"}\n' \
+            "$MOON_VERSION_CODE" "$MOON_VERSION_NAME" \
+            "$(sha256sum MOON.apk | cut -d' ' -f1)" > moon-update.json
+          cat moon-update.json
+
       - name: Publish MOON GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: moon-${{ github.run_number }}
           name: MOON v1.0.${{ github.run_number }}
           make_latest: true
-          files: MOON.apk
+          files: |
+            MOON.apk
+            moon-update.json
 
       - name: Upload MOON APK
         uses: actions/upload-artifact@v4

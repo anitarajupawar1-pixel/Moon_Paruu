@@ -7,7 +7,6 @@ import "./moon-memory";
 const MoonUpdate = registerPlugin<any>("MoonUpdate");
 const MoonControl = registerPlugin<any>("MoonControl");
 const MoonWake = registerPlugin<any>("MoonWake");
-const UPDATE_URL = "https://github.com/anitarajupawar1-pixel/Moon_Paruu/releases/latest/download/MOON.apk";
 
 export default function App() {
   const frame = useRef<HTMLIFrameElement>(null);
@@ -71,20 +70,41 @@ export default function App() {
         return;
       }
 
+      const updateType = event.data?.type;
       if (
-        event.data?.type !== "MOON_UPDATE_INSTALL" ||
-        event.data?.url !== UPDATE_URL
+        updateType !== "MOON_UPDATE_CHECK" &&
+        updateType !== "MOON_UPDATE_INSTALL" &&
+        updateType !== "MOON_UPDATE_VERSION"
       ) return;
 
+      const responseType =
+        updateType === "MOON_UPDATE_CHECK" ? "MOON_UPDATE_CHECK_RESULT" :
+        updateType === "MOON_UPDATE_INSTALL" ? "MOON_UPDATE_INSTALL_RESULT" :
+        "MOON_UPDATE_VERSION_RESULT";
+
       try {
-        const result = await MoonUpdate.downloadAndInstall({ url: UPDATE_URL });
+        let result;
+
+        if (updateType === "MOON_UPDATE_CHECK") {
+          result = await MoonUpdate.checkAndDownload();
+        } else if (updateType === "MOON_UPDATE_INSTALL") {
+          result = await MoonUpdate.installDownloaded({
+            versionCode: String(event.data?.versionCode || "")
+          });
+        } else {
+          result = await MoonUpdate.getInstalledVersion();
+        }
+
         frame.current?.contentWindow?.postMessage(
-          { type: "MOON_UPDATE_RESULT", result },
+          { type: responseType, result },
           window.location.origin
         );
       } catch (error: any) {
         frame.current?.contentWindow?.postMessage(
-          { type: "MOON_UPDATE_RESULT", error: error?.message || "Update failed" },
+          {
+            type: responseType,
+            error: error?.message || "MOON update failed"
+          },
           window.location.origin
         );
       }

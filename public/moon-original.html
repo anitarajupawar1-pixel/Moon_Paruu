@@ -176,6 +176,16 @@ body.ready .head{pointer-events:auto}
 <div id="personalOverlay" role="dialog" aria-modal="true" aria-labelledby="personalTitle">
 <div class="personal-card"><h2 id="personalTitle">Personal Settings</h2><p>Choose the name MOON should use when speaking with you.</p>
 <input id="preferredName" type="text" maxlength="40" autocomplete="name" placeholder="Your preferred name" aria-label="Preferred name">
+<label for="moonMode" style="display:block;margin-top:18px;margin-bottom:7px;font-size:13px">MOON ka conversation mode</label>
+<select id="moonMode" style="width:100%;height:44px;padding:0 12px;border:1px solid var(--line);border-radius:10px;background:rgba(0,0,0,.3);color:var(--ivory);font:inherit">
+<option value="friendly">Friendly — close dost</option>
+<option value="romantic">Romantic — mild affection</option>
+</select>
+<label style="display:flex;align-items:flex-start;gap:9px;margin-top:14px;color:var(--dim);font-size:12px;line-height:1.5">
+<input id="moonAgeConfirm" type="checkbox" style="margin-top:2px">
+<span>Main confirm karta/karti hoon ki meri age 18+ hai. Yeh self-declaration hai, identity verification nahi.</span>
+</label>
+<p id="moonModeStatus" aria-live="polite" style="margin-top:10px;margin-bottom:0"></p>
 <div class="personal-actions"><button id="cancelPersonal" type="button">Cancel</button><button id="savePersonal" type="button">Save</button></div></div></div>
 <div id="geminiOverlay" role="dialog" aria-modal="true" aria-labelledby="geminiTitle">
 <div class="personal-card">
@@ -234,15 +244,78 @@ body.ready .head{pointer-events:auto}
   setTimeout(function(){document.body.classList.add('on')},rm?0:4200);
   /* Saved personal name and time-based greeting */
   var USER_NAME_KEY='moon.preferredName';
+  var MODE_KEY='moon.companionMode', AGE_KEY='moon.ageConfirmed18';
+  var LOCK_PREFIX='moon.friendlyLock.';
+  function ageLockKey(){return LOCK_PREFIX+(conversationId||'default')}
+  function isAgeLocked(){try{return localStorage.getItem(ageLockKey())==='1'}catch(x){return true}}
+  function currentMode(){
+    if(isAgeLocked())return 'friendly';
+    try{return localStorage.getItem(MODE_KEY)==='romantic'&&localStorage.getItem(AGE_KEY)==='1'?'romantic':'friendly'}catch(x){return 'friendly'}
+  }
+  function lockFriendly(){
+    try{localStorage.setItem(ageLockKey(),'1');localStorage.setItem(MODE_KEY,'friendly')}catch(x){}
+    var mode=$('moonMode'),status=$('moonModeStatus');
+    if(mode)mode.value='friendly';
+    if(status)status.textContent='Is conversation ke liye Friendly mode locked hai.';
+  }
+  function detectUnder18(text){
+    var s=String(text||'').toLowerCase().replace(/[’‘]/g,"'");
+    return /\b(?:i am|i'm|im)\s*(?:(?:just|only)\s*)?(?:1[0-7])\b/.test(s) ||
+      /\bmy age is\s*(?:1[0-7])\b/.test(s) ||
+      /\b(?:i am|i'm|im)\s+(?:only\s+)?(?:1[0-7])\s*(?:years? old|yrs? old)\b/.test(s) ||
+      /\b(?:i am|i'm|im)\s+(?:under|below)\s+18\b/.test(s) ||
+      /\b(?:i am|i'm|im)\s+(?:a\s+)?minor\b/.test(s) ||
+      /\b(?:i am|i'm|im)\s+not\s+(?:yet\s+)?18\b/.test(s) ||
+      /\b(?:i haven't|i have not|i've not|ive not)\s+(?:turned|reached)\s+18\b/.test(s) ||
+      /\b(?:i am|i'm|im)\s+(?:in\s+)?(?:class|grade|standard)\s*(?:[1-9]|1[0-2])\b/.test(s) ||
+      /\b(?:i am|i'm|im)\s+(?:a\s+)?(?:school student|high school student)\b/.test(s) ||
+      /\b(?:i am|i'm|im)\s+in\s+(?:high\s+)?school\b/.test(s) ||
+      /\b(?:main|mai)\s*(?:sirf\s*)?(?:1[0-7])\s*(?:saal|years?)\b/.test(s) ||
+      /\b(?:main|mai)\s*(?:ek\s+)?nabalig\b/.test(s) ||
+      /\b(?:main|mai)\s+school\s+mein\s+(?:padhta|padhti|padh raha|padh rahi)\b/.test(s);
+  }
+  function applyAgeSafety(text){
+    if(isAgeLocked())return false;
+    if(!detectUnder18(text))return false;
+    lockFriendly();
+    if(live)stopLive();
+    say('Theek hai. Is conversation mein Friendly mode hi rahega.');
+    return true;
+  }
   function getUserName(){var n='';try{n=(localStorage.getItem(USER_NAME_KEY)||'').trim()}catch(x){}return n.slice(0,40)||'Boss'}
   function updateGreeting(){var h=new Date().getHours(),g=h>=5&&h<12?'Good Morning':h>=12&&h<17?'Good Afternoon':h>=17&&h<21?'Good Evening':'Good Night';$('greeting').textContent=g+', '+getUserName()}
   function t(){var d=new Date();$('clock').textContent=p(d.getHours())+":"+p(d.getMinutes());updateGreeting()}
   t();setInterval(t,10000);
   var personalOverlay=$('personalOverlay'),preferredName=$('preferredName');
-  function openPersonalSettings(){preferredName.value=getUserName()==='Boss'?'':getUserName();personalOverlay.classList.add('open');setTimeout(function(){preferredName.focus()},50)}
+  function openPersonalSettings(){
+    preferredName.value=getUserName()==='Boss'?'':getUserName();
+    $('moonMode').value=currentMode();
+    $('moonAgeConfirm').checked=localStorage.getItem(AGE_KEY)==='1';
+    $('moonModeStatus').textContent=isAgeLocked()?'Is conversation mein Friendly mode locked hai.':'Friendly mode default hai.';
+    personalOverlay.classList.add('open');
+    setTimeout(function(){preferredName.focus()},50)
+  }
   function closePersonalSettings(){personalOverlay.classList.remove('open')}
   $('cancelPersonal').addEventListener('click',closePersonalSettings);
-  $('savePersonal').addEventListener('click',function(){var n=preferredName.value.trim().replace(/[\u0000-\u001f\u007f]/g,'').slice(0,40);try{if(n)localStorage.setItem(USER_NAME_KEY,n);else localStorage.removeItem(USER_NAME_KEY)}catch(x){}updateGreeting();closePersonalSettings();say('Personal name saved')});
+  $('savePersonal').addEventListener('click',function(){
+    var n=preferredName.value.trim().replace(/[\u0000-\u001f\u007f]/g,'').slice(0,40);
+    try{
+      if(n)localStorage.setItem(USER_NAME_KEY,n);else localStorage.removeItem(USER_NAME_KEY);
+      if($('moonAgeConfirm').checked)localStorage.setItem(AGE_KEY,'1');
+      else localStorage.removeItem(AGE_KEY);
+      if(isAgeLocked()){
+        localStorage.setItem(MODE_KEY,'friendly');
+        $('moonMode').value='friendly';
+      }else if($('moonMode').value==='romantic'&&$('moonAgeConfirm').checked){
+        localStorage.setItem(MODE_KEY,'romantic');
+      }else{
+        localStorage.setItem(MODE_KEY,'friendly');
+        $('moonMode').value='friendly';
+        if(!$('moonAgeConfirm').checked)$('moonModeStatus').textContent='Romantic mode ke liye 18+ confirmation zaroori hai.';
+      }
+    }catch(x){}
+    updateGreeting();closePersonalSettings();say('Personal settings saved')
+  });
   personalOverlay.addEventListener('click',function(e){if(e.target===personalOverlay)closePersonalSettings()});
   preferredName.addEventListener('keydown',function(e){if(e.key==='Enter')$('savePersonal').click();if(e.key==='Escape')closePersonalSettings()});
   var GEMINI_KEY='moon.geminiApiKey',geminiOverlay=$('geminiOverlay'),geminiApiKey=$('geminiApiKey'),geminiKeyStatus=$('geminiKeyStatus');
@@ -351,7 +424,7 @@ body.ready .head{pointer-events:auto}
   var conversationId=localStorage.getItem('moon.conversationId');
   if(!conversationId){conversationId=(window.crypto&&crypto.randomUUID)?crypto.randomUUID():('moon-'+Date.now());localStorage.setItem('moon.conversationId',conversationId)}
   var currentAudio=null;
-  var RULES='You are Love, the warm, playful female voice assistant of the MOON dashboard by The Suchit AI. Talk like a close, caring friend. Reply in the same language and script the user used (Hindi in Devanagari, Hinglish in Roman letters, English in English). Keep it to one or two short spoken sentences. No markdown, no emojis, no lists.';
+
   function unlockTTS(){}
   function dClean(){dOff.forEach(function(o){try{o()}catch(x){}});dOff=[]}
   function killRec(){if(rec){var r=rec;rec=null;r.onend=null;try{r.abort()}catch(x){}}}
@@ -363,7 +436,7 @@ body.ready .head{pointer-events:auto}
     setCap('Bol rahi hai');
     var bridge=window.parent&&window.parent.MoonGemini;
     if(!bridge){showMsg('Gemini module load nahi hua',my);return}
-    bridge.tts({text:txt,style:'Keep Leda at a natural, normal conversational pace; speak clearly and warmly, with a friendly neutral tone. No laughter or romance unless Boss asks.'})
+    bridge.tts({text:txt,style:'Keep the prebuilt Leda voice unchanged. Speak naturally, clearly and at a relaxed conversational pace.'})
       .then(function(data){
         if(my!==gen)return;
         if(!data.audioBase64)throw new Error('Gemini audio missing');
@@ -381,10 +454,11 @@ body.ready .head{pointer-events:auto}
     try{if(currentAudio){currentAudio.pause();currentAudio=null}}catch(x){}
     try{ctl&&ctl.abort()}catch(x){}
     var my=++gen;busy=true;q.value='';typing();setCap('Soch rahi hai');
+    applyAgeSafety(t);
     hist.push('You: '+t);
     var bridge=window.parent&&window.parent.MoonGemini;
     if(!bridge){showMsg('Gemini module load nahi hua',my);return}
-    bridge.chat({message:t,conversationId:conversationId,userName:getUserName()})
+    bridge.chat({message:t,conversationId:conversationId,userName:getUserName(),mode:currentMode(),ageLocked:isAgeLocked()})
       .then(function(data){
         if(my!==gen)return;
         var txt=String(data.reply||'').trim();
@@ -403,8 +477,10 @@ body.ready .head{pointer-events:auto}
     bridge.start({
       conversationId:conversationId,
       userName:getUserName(),
+      mode:currentMode(),
+      ageLocked:isAgeLocked(),
       onStatus:function(status){if(live)setCap(status)},
-      onTranscript:function(text,speaker){if(!live)return;if(speaker==='user'){q.value=text;typing()}},
+      onTranscript:function(text,speaker){if(!live)return;if(speaker==='user'){if(applyAgeSafety(text))return;q.value=text;typing()}},
       onError:function(message){if(!live)return;setCap('Live connection: '+message,true);live=false;micUI(false)}
     }).catch(function(error){if(live){setCap('Live connection: '+String(error&&error.message||error),true);live=false;micUI(false)}});
   }

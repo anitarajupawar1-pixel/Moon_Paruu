@@ -119,6 +119,98 @@ body.ready .head{pointer-events:auto}
 .pi svg{width:20px;height:20px;flex:none;fill:none;stroke:var(--glow);stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
 .pi:hover{background:rgba(53,191,255,.14)}.pi:hover svg{stroke:#fff}
 .pi:focus-visible{outline:2px solid var(--glow);outline-offset:-2px}
+
+/* MOON navigation drawer */
+.moon-drawer{
+  position:fixed!important;
+  z-index:1000!important;
+  top:0!important;
+  bottom:0!important;
+  left:0!important;
+  right:auto!important;
+  width:min(88vw,420px)!important;
+  height:var(--lh,100dvh)!important;
+  max-height:var(--lh,100dvh);
+  box-sizing:border-box;
+  margin:0!important;
+  padding:calc(22px + env(safe-area-inset-top)) 18px calc(20px + env(safe-area-inset-bottom))!important;
+  display:flex!important;
+  flex-direction:column;
+  gap:18px!important;
+  overflow:hidden!important;
+  border:1px solid rgba(105,170,220,.28)!important;
+  border-left:0!important;
+  border-radius:0 24px 24px 0!important;
+  color:#152c48!important;
+  background:linear-gradient(155deg,rgba(248,252,255,.98),rgba(220,238,251,.97))!important;
+  box-shadow:12px 0 45px rgba(0,12,38,.38);
+  backdrop-filter:blur(22px)!important;
+  opacity:0;
+  visibility:hidden;
+  pointer-events:none;
+  transform:translateX(-105%);
+  transition:transform .28s ease,opacity .25s ease,visibility .25s;
+}
+.moon-drawer.open{
+  opacity:1;
+  visibility:visible;
+  pointer-events:auto;
+  transform:translateX(0);
+}
+.moon-drawer-head{
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  flex:none;
+}
+.moon-brand{display:flex;align-items:center;gap:12px}
+.moon-brand img{width:46px;height:46px;border-radius:15px}
+.moon-brand strong{display:block;font-size:20px;letter-spacing:.13em;color:#183b60}
+.moon-brand small{display:block;margin-top:3px;font-size:10px;color:#64809c;letter-spacing:.06em}
+.moon-drawer-close{
+  width:40px;height:40px;border:1px solid #c6d9e9;border-radius:13px;
+  background:rgba(255,255,255,.72);color:#254866;font-size:26px;cursor:pointer;
+}
+.moon-search-wrap{
+  display:flex;align-items:center;gap:10px;flex:none;
+  padding:0 14px;height:48px;border:1px solid #c5d9e9;border-radius:15px;
+  background:rgba(255,255,255,.8);color:#66839e;
+}
+.moon-search-wrap span{font-size:24px}
+.moon-search-wrap input{
+  width:100%;min-width:0;border:0;outline:0;background:transparent;
+  color:#183b60;font:inherit;font-size:14px;
+}
+.moon-search-wrap input::placeholder{color:#829bb1}
+.moon-drawer-content{overflow-y:auto;overscroll-behavior:contain;flex:1;min-height:0}
+.moon-drawer-section{margin:0 0 20px}
+.moon-drawer-section-title{
+  margin:0 0 9px 5px;color:#64839f;font-size:10px;
+  font-weight:700;letter-spacing:.16em;
+}
+.moon-drawer-item{
+  width:100%;min-height:51px;display:flex;align-items:center;gap:13px;
+  padding:9px 12px;margin:0 0 6px;border:1px solid rgba(178,205,226,.5);
+  border-radius:14px;background:rgba(255,255,255,.67);
+  color:#244361;text-align:left;font:inherit;font-size:14px;cursor:pointer;
+  transition:background .18s,border-color .18s,transform .18s;
+}
+.moon-drawer-item[hidden],.moon-drawer-section[hidden]{display:none!important}
+.moon-drawer-item:hover{background:#fff;border-color:#83b8df;transform:translateX(2px)}
+.moon-drawer-icon{
+  width:34px;height:34px;flex:none;display:grid;place-items:center;
+  border-radius:11px;background:#e5f2fc;color:#387eae;font-size:18px;
+}
+.moon-drawer-icon svg{
+  width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:1.7;
+  stroke-linecap:round;stroke-linejoin:round;
+}
+.moon-drawer-label{flex:1}
+.moon-drawer-arrow{font-size:23px;color:#83a1ba}
+@media(prefers-reduced-motion:reduce){
+  .moon-drawer,.moon-drawer-item{transition:none}
+}
+
 @media(prefers-reduced-motion:reduce){.mb,.pop,.pi{transition:none}}
 #personalOverlay{position:fixed;inset:0;z-index:20;display:none;place-items:center;padding:22px;background:rgba(0,4,14,.76);backdrop-filter:blur(12px);pointer-events:auto}
 #personalOverlay.open{display:grid}
@@ -829,19 +921,139 @@ body.ready .head{pointer-events:auto}
     b.addEventListener('click',function(e){e.stopPropagation()});
     b.addEventListener('click',function(){setPop(false)});
     menu.appendChild(b);mbs.push(b)});
-  /* hamburger (three lines) in the old Camera spot: opens the full list */
-  var pop=document.createElement('div');pop.className='pop';pop.id='pop';pop.setAttribute('role','menu');
-  ITEMS.forEach(function(it,i){
-    var q=document.createElement('button');q.type='button';q.className='pi';q.setAttribute('role','menuitem');
-    q.innerHTML=it[1]+'<span>'+it[0]+'</span>';q.style.setProperty('--d',(.05+i*.05)+'s');
-    q.addEventListener('click',function(e){e.stopPropagation();setPop(false);if(it[0]==='Personal Settings')openPersonalSettings();if(it[0]==='Settings')openGeminiSettings();if(it[0]==='App Update')openMoonUpdate();if(it[0]==='Phone Control')openPhoneControl();if(it[0]==='Wake Word')openWakeWord()});
-    pop.appendChild(q)});
-  var hb2=document.createElement('button');hb2.type='button';hb2.className='mb';hb2.setAttribute('aria-label','Menu');hb2.title='Menu';
-  hb2.setAttribute('aria-haspopup','menu');hb2.setAttribute('aria-expanded','false');hb2.setAttribute('aria-controls','pop');
-  hb2.innerHTML='<svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg>';hb2.style.setProperty('--d','.08s');
-  hb2.addEventListener('click',function(e){e.stopPropagation();setPop(!pop.classList.contains('open'))});
-  menu.appendChild(hb2);mbs.push(hb2);menu.appendChild(pop);
-  function setPop(on){pop.classList.toggle('open',on);hb2.classList.toggle('on',on);hb2.setAttribute('aria-expanded',on)}
+
+  /* MOON sliding navigation drawer */
+  var pop=document.createElement('aside');
+  pop.className='pop moon-drawer';
+  pop.id='pop';
+  pop.setAttribute('role','dialog');
+  pop.setAttribute('aria-label','MOON navigation');
+  pop.setAttribute('aria-modal','false');
+
+  pop.innerHTML =
+    '<div class="moon-drawer-head">' +
+      '<div class="moon-brand">' +
+        '<img src="/moon.svg" alt="MOON">' +
+        '<div><strong>MOON</strong><small>by The Suchit AI</small></div>' +
+      '</div>' +
+      '<button type="button" class="moon-drawer-close" aria-label="Close menu">×</button>' +
+    '</div>' +
+    '<label class="moon-search-wrap">' +
+      '<span>⌕</span>' +
+      '<input id="moonMenuSearch" type="search" placeholder="Search MOON menu..." autocomplete="off">' +
+    '</label>' +
+    '<div class="moon-drawer-content"></div>';
+
+  document.body.appendChild(pop);
+
+  var drawerContent=pop.querySelector('.moon-drawer-content');
+  var drawerSections=[
+    {title:'MOON',start:0,end:6},
+    {title:'PERSONAL & SYSTEM',start:6,end:10}
+  ];
+
+  drawerSections.forEach(function(section){
+    var group=document.createElement('section');
+    group.className='moon-drawer-section';
+
+    var heading=document.createElement('div');
+    heading.className='moon-drawer-section-title';
+    heading.textContent=section.title;
+    group.appendChild(heading);
+
+    ITEMS.slice(section.start,section.end).forEach(function(it){
+      var index=ITEMS.indexOf(it);
+      var b=document.createElement('button');
+      b.type='button';
+      b.className='moon-drawer-item';
+      b.setAttribute('role','menuitem');
+      b.dataset.search=it[0].toLowerCase();
+
+      var ico=document.createElement('span');
+      ico.className='moon-drawer-icon';
+
+      if (typeof it[1]==='string' && it[1].trim().startsWith('<svg')) {
+        ico.innerHTML=it[1];
+      } else {
+        ico.textContent='✦';
+      }
+
+      var label=document.createElement('span');
+      label.className='moon-drawer-label';
+      label.textContent=it[0];
+
+      var arrow=document.createElement('span');
+      arrow.className='moon-drawer-arrow';
+      arrow.textContent='›';
+
+      b.appendChild(ico);
+      b.appendChild(label);
+      b.appendChild(arrow);
+
+      b.addEventListener('click',function(e){
+        e.stopPropagation();
+        setPop(false);
+
+        if(it[0]==='Personal Settings') openPersonalSettings();
+        if(it[0]==='Settings') openGeminiSettings();
+        if(it[0]==='App Update') openMoonUpdate();
+        if(it[0]==='Phone Control') openPhoneControl();
+        if(it[0]==='Wake Word') openWakeWord();
+      });
+
+      group.appendChild(b);
+    });
+
+    drawerContent.appendChild(group);
+  });
+
+  var hb2=document.createElement('button');
+  hb2.type='button';
+  hb2.className='mb';
+  hb2.setAttribute('aria-label','Menu');
+  hb2.title='Menu';
+  hb2.setAttribute('aria-haspopup','dialog');
+  hb2.setAttribute('aria-expanded','false');
+  hb2.setAttribute('aria-controls','pop');
+  hb2.innerHTML='<svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg>';
+  hb2.style.setProperty('--d','.08s');
+  hb2.addEventListener('click',function(e){
+    e.stopPropagation();
+    setPop(!pop.classList.contains('open'));
+  });
+  menu.appendChild(hb2);
+  mbs.push(hb2);
+
+  var drawerSearch=pop.querySelector('#moonMenuSearch');
+
+  drawerSearch.addEventListener('input',function(){
+    var term=drawerSearch.value.trim().toLowerCase();
+
+    pop.querySelectorAll('.moon-drawer-section').forEach(function(section){
+      var visible=0;
+      section.querySelectorAll('.moon-drawer-item').forEach(function(item){
+        var show=item.dataset.search.indexOf(term)!==-1;
+        item.hidden=!show;
+        if(show) visible++;
+      });
+      section.hidden=visible===0;
+    });
+  });
+
+  pop.querySelector('.moon-drawer-close').addEventListener('click',function(){
+    setPop(false);
+  });
+
+  function setPop(on){
+    pop.classList.toggle('open',on);
+    hb2.classList.toggle('on',on);
+    hb2.setAttribute('aria-expanded',String(on));
+    if(on){
+      drawerSearch.value='';
+      pop.querySelectorAll('.moon-drawer-item').forEach(function(item){item.hidden=false});
+      pop.querySelectorAll('.moon-drawer-section').forEach(function(section){section.hidden=false});
+    }
+  }
   function setMenu(on){
     mOpen=on;menu.classList.toggle('open',on);headB.setAttribute('aria-expanded',on);if(!on)setPop(false)}
   headB.addEventListener('click',function(e){e.stopPropagation();setMenu(!mOpen)});

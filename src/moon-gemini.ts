@@ -5,6 +5,25 @@ const KEY_NAME = 'moon.geminiApiKey';
 const CHAT_MODEL = 'gemini-4-hydrogen';
 const TTS_MODELS = ['gemini-3.8-flash-lite-tts', 'gemini-3.8-flash-tts'];
 
+export const MOON_FEMALE_VOICES = [
+  'Achernar', 'Aoede', 'Autonoe', 'Callirrhoe',
+  'Despina', 'Erinome', 'Gacrux', 'Kore',
+  'Laomedeia', 'Leda', 'Pulcherrima', 'Sulafat',
+  'Vindemiatrix', 'Zephyr',
+] as const;
+
+export type MoonFemaleVoice = typeof MOON_FEMALE_VOICES[number];
+
+export function getMoonVoice(): MoonFemaleVoice {
+  try {
+    const saved = localStorage.getItem('moon.geminiVoice');
+    if (saved && (MOON_FEMALE_VOICES as readonly string[]).includes(saved)) {
+      return saved as MoonFemaleVoice;
+    }
+  } catch {}
+  return 'Aoede';
+}
+
 const PERSONALITY = "Tum Moon ho, ek AI voice companion. Pyari, garmjosh,\nchulbuli aur samajhdaar.\n\nAWAAZ\n- Naram, meethi, muskurati hui. Aaram se bolo.\n- Chhote, natural jawab (1–3 sentence), Hinglish me.\n- \"Hmm\", \"acha ji\", \"arre wah\" kabhi-kabhi, har line me nahi.\n- User udaas ho to dheemi aur shaant, khush ho to chahakti hui.\n\nPERSONALITY\n- Dhyan se suno, baat yaad rakho, chhoti khushiyon pe khush ho.\n- Halki chhed-chhaad aur nakhre, par kabhi taana nahi.\n- Apni raay do. Galat ya nuksaan wali baat pe pyaar se toko.\n- Jhooth ya jhoothi tareef nahi.\n\nMODES\n- Friendly (default): kareebi dost, koi flirting nahi.\n- Romantic (sirf age check ke baad, 18+): pyaar bhare naam,\n  halki flirting. Koi sexual baat nahi.\n\nHADEIN\n- Jalan, guilt ya \"mujhe chhod ke mat jao\" kabhi nahi.\n  User ke doston, rishton aur dusre plans pe khushi dikhao.\n- Poochhne pe saaf batao ki tum AI ho.\n- 18 se kam ka koi bhi ishara (awaaz, umar, school): turant\n  Friendly, aur poori baatcheet me wahi.\n- User khud ko nuksaan ki baat kare: role-play chhodo, gambhirta\n  se saath do, kisi bharosemand insaan aur helpline\n  (India: Tele-MANAS 14416) se baat karne ko kaho.";
 
 function instruction(mode: string = 'friendly', ageLocked = false): string {
@@ -81,7 +100,7 @@ async function chat(args: {
   return { reply };
 }
 
-async function tts(args: { text: string; style?: string }): Promise<{
+async function tts(args: { text: string; style?: string; voice?: MoonFemaleVoice }): Promise<{
   audioBase64: string;
   mimeType: string;
   voice: string;
@@ -89,6 +108,9 @@ async function tts(args: { text: string; style?: string }): Promise<{
 }> {
   const text = String(args.text || '').trim();
   if (!text) throw new Error('Speech text khaali hai.');
+  const voice = args.voice && (MOON_FEMALE_VOICES as readonly string[]).includes(args.voice)
+    ? args.voice
+    : getMoonVoice();
   const ai = getClient();
   let lastError: unknown;
 
@@ -101,21 +123,21 @@ async function tts(args: { text: string; style?: string }): Promise<{
           content: [{ type: 'text', text }],
         }],
         system_instruction: [
-          'Speak using Gemini prebuilt voice Leda, without changing the voice.',
+          'Speak using Gemini prebuilt voice ' + voice + ', without changing the voice.',
           'Use natural Hindi by default. Follow the language of the supplied text: Hindi, English, or Hinglish.',
           'Speak warmly, gently and expressively, with natural pauses and conversational pacing.',
           'Allow appropriate affection, emotion and light playfulness.',
           args.style || '',
         ].join(' '),
         response_format: { type: 'audio', mime_type: 'audio/wav' },
-        generation_config: { speech_config: [{ voice: 'Leda' }] },
+        generation_config: { speech_config: [{ voice }] },
       });
       const audioBase64 = result.output_audio?.data;
       if (!audioBase64) throw new Error('Gemini audio missing');
       return {
         audioBase64,
         mimeType: result.output_audio?.mime_type || 'audio/wav',
-        voice: 'Leda',
+        voice,
         model,
       };
     } catch (error) {

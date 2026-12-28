@@ -223,6 +223,12 @@ body.ready .head{pointer-events:auto}
 .personal-actions #savePersonal{border-color:var(--glow);background:rgba(53,191,255,.18)}
 #geminiOverlay{position:fixed;inset:0;z-index:21;display:none;place-items:center;padding:22px;background:rgba(0,4,14,.76);backdrop-filter:blur(12px)}
 #geminiOverlay.open{display:grid}
+#voiceOverlay{position:fixed;inset:0;z-index:25;display:none;place-items:center;padding:22px;background:rgba(0,4,14,.82);backdrop-filter:blur(12px)}
+#voiceOverlay.open{display:grid}
+#voiceOverlay .personal-card{max-height:85vh;overflow:auto}
+#moonVoiceSelect{width:100%;height:46px;padding:0 12px;border:1px solid var(--line);border-radius:10px;background:#07152d;color:var(--ivory);font:inherit}
+#moonVoiceStatus{min-height:18px;margin-top:12px}
+#previewMoonVoice{padding:10px 16px;border:1px solid var(--glow);border-radius:999px;background:rgba(53,191,255,.13);color:var(--ivory);font:inherit}
 #updateOverlay{position:fixed;inset:0;z-index:22;display:none;place-items:center;padding:22px;background:rgba(0,4,14,.76);backdrop-filter:blur(12px)}
 #updateOverlay.open{display:grid}
 #phoneControlOverlay{position:fixed;inset:0;z-index:23;display:none;place-items:center;padding:22px;background:rgba(0,4,14,.76);backdrop-filter:blur(12px)}
@@ -291,6 +297,37 @@ body.ready .head{pointer-events:auto}
 <button id="saveGemini" type="button">Save</button>
 </div>
 </div></div>
+<div id="voiceOverlay" role="dialog" aria-modal="true" aria-labelledby="voiceTitle">
+ <div class="personal-card">
+  <h2 id="voiceTitle">MOON Voice Settings</h2>
+  <p>Apni favourite Gemini female voice choose karein. Aoede default voice hai.</p>
+  <label for="moonVoiceSelect" style="display:block;margin:12px 0 7px;font-size:13px">Female Gemini voices</label>
+  <select id="moonVoiceSelect">
+   <option value="Achernar">Achernar</option>
+   <option value="Aoede">Aoede — Default</option>
+   <option value="Autonoe">Autonoe</option>
+   <option value="Callirrhoe">Callirrhoe</option>
+   <option value="Despina">Despina</option>
+   <option value="Erinome">Erinome</option>
+   <option value="Gacrux">Gacrux</option>
+   <option value="Kore">Kore</option>
+   <option value="Laomedeia">Laomedeia</option>
+   <option value="Leda">Leda</option>
+   <option value="Pulcherrima">Pulcherrima</option>
+   <option value="Sulafat">Sulafat</option>
+   <option value="Vindemiatrix">Vindemiatrix</option>
+   <option value="Zephyr">Zephyr</option>
+  </select>
+  <p id="moonVoiceStatus" aria-live="polite">Selected voice: Aoede</p>
+  <div style="display:flex;gap:9px;flex-wrap:wrap;margin-top:12px">
+   <button id="previewMoonVoice" type="button">▶ Preview Voice</button>
+  </div>
+  <div class="personal-actions">
+   <button id="cancelMoonVoice" type="button">Cancel</button>
+   <button id="saveMoonVoice" type="button">Save Voice</button>
+  </div>
+ </div>
+</div>
 <div id="updateOverlay" role="dialog" aria-modal="true" aria-labelledby="updateTitle">
 <div class="personal-card">
 <h2 id="updateTitle">MOON App Update</h2>
@@ -419,6 +456,84 @@ body.ready .head{pointer-events:auto}
   $('removeGeminiKey').addEventListener('click',function(){localStorage.removeItem(GEMINI_KEY);geminiApiKey.value='';geminiKeyStatus.textContent='Gemini API key removed.'});
   geminiOverlay.addEventListener('click',function(e){if(e.target===geminiOverlay)closeGeminiSettings()});
   geminiApiKey.addEventListener('keydown',function(e){if(e.key==='Enter')$('saveGemini').click();if(e.key==='Escape')closeGeminiSettings()});
+  var voiceOverlay=$('voiceOverlay');
+  var moonVoiceSelect=$('moonVoiceSelect');
+  var moonVoiceStatus=$('moonVoiceStatus');
+  var previewMoonVoice=$('previewMoonVoice');
+  var voiceAudio=null,voiceAudioUrl=null,voicePreviewRequest=0;
+  var VOICE_KEY='moon.geminiVoice';
+  var FEMALE_VOICES=['Achernar','Aoede','Autonoe','Callirrhoe','Despina','Erinome','Gacrux','Kore','Laomedeia','Leda','Pulcherrima','Sulafat','Vindemiatrix','Zephyr'];
+
+  function savedMoonVoice(){
+    var v=localStorage.getItem(VOICE_KEY);
+    return FEMALE_VOICES.indexOf(v)!==-1?v:'Aoede';
+  }
+  function openVoiceSettings(){
+    moonVoiceSelect.value=savedMoonVoice();
+    moonVoiceStatus.textContent='Selected voice: '+moonVoiceSelect.value;
+    voiceOverlay.classList.add('open');
+  }
+  function closeVoiceSettings(){
+    voicePreviewRequest++;
+    voiceOverlay.classList.remove('open');
+    if(voiceAudio){voiceAudio.pause();voiceAudio=null}
+    if(voiceAudioUrl){URL.revokeObjectURL(voiceAudioUrl);voiceAudioUrl=null}
+    previewMoonVoice.disabled=false;
+    previewMoonVoice.textContent='▶ Preview Voice';
+  }
+  moonVoiceSelect.addEventListener('change',function(){
+    moonVoiceStatus.textContent='Preview: '+moonVoiceSelect.value+' — Save karna na bhoolein.';
+  });
+  previewMoonVoice.addEventListener('click',async function(){
+    var requestId=++voicePreviewRequest;
+    try{
+      if(!window.parent.MoonGemini||typeof window.parent.MoonGemini.tts!=='function'){
+        throw new Error('MOON Gemini TTS bridge available nahi hai.');
+      }
+      previewMoonVoice.disabled=true;
+      previewMoonVoice.textContent='Generating preview...';
+      moonVoiceStatus.textContent=moonVoiceSelect.value+' voice generate ho rahi hai...';
+      var result=await window.parent.MoonGemini.tts({
+        text:'Namaste Boss! Main MOON hoon. Aaj aapka din kaisa raha?',
+        voice:moonVoiceSelect.value
+      });
+      if(requestId!==voicePreviewRequest||!voiceOverlay.classList.contains('open'))return;
+      if(voiceAudio){voiceAudio.pause();voiceAudio=null}
+      if(voiceAudioUrl)URL.revokeObjectURL(voiceAudioUrl);
+      var bytes=Uint8Array.from(atob(result.audioBase64),function(c){return c.charCodeAt(0)});
+      var blob=new Blob([bytes],{type:result.mimeType||'audio/wav'});
+      voiceAudioUrl=URL.createObjectURL(blob);
+      voiceAudio=new Audio(voiceAudioUrl);
+      voiceAudio.onended=function(){
+        previewMoonVoice.disabled=false;
+        previewMoonVoice.textContent='▶ Preview Voice';
+        moonVoiceStatus.textContent='Preview complete: '+result.voice;
+      };
+      await voiceAudio.play();
+      previewMoonVoice.textContent='Playing '+result.voice+'...';
+      moonVoiceStatus.textContent='Playing Gemini voice: '+result.voice;
+    }catch(e){
+      if(requestId!==voicePreviewRequest)return;
+      moonVoiceStatus.textContent='Preview failed: '+(e.message||'Gemini TTS error');
+      previewMoonVoice.disabled=false;
+      previewMoonVoice.textContent='▶ Preview Voice';
+    }
+  });
+  $('cancelMoonVoice').addEventListener('click',closeVoiceSettings);
+  $('saveMoonVoice').addEventListener('click',function(){
+    var v=moonVoiceSelect.value;
+    if(FEMALE_VOICES.indexOf(v)===-1)return;
+    try{
+      localStorage.setItem(VOICE_KEY,v);
+      moonVoiceStatus.textContent=v+' saved. Normal TTS par turant, Live Mic par next connection se apply hogi.';
+    }catch(e){
+      moonVoiceStatus.textContent='Voice save nahi ho paayi. Storage check karein.';
+    }
+  });
+  voiceOverlay.addEventListener('click',function(e){
+    if(e.target===voiceOverlay)closeVoiceSettings();
+  });
+
   var phoneControlOverlay=$('phoneControlOverlay'),phoneControlStatus=$('phoneControlStatus'),phoneControlRequest=0;
   function sendPhoneControl(action,data,label){
     var requestId='moon-'+(++phoneControlRequest);
@@ -910,6 +1025,7 @@ body.ready .head{pointer-events:auto}
    ['Songs','<svg viewBox="0 0 24 24"><path d="M9 18V6l10-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="16.5" cy="16" r="2.5"/></svg>'],
    ['Camera','<svg viewBox="0 0 24 24"><path d="M4 8h3l1.6-2.4h6.8L17 8h3v11H4z"/><circle cx="12" cy="13.2" r="3.6"/></svg>'],
    ['Personal Settings','<svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.5"/><path d="M5 20c.8-3.5 3.1-5.2 7-5.2s6.2 1.7 7 5.2"/></svg>'],
+   ['Voice Settings','<svg viewBox="0 0 24 24"><path d="M4 10v4m4-8v12m4-15v18m4-12v6m4-9v12"/></svg>'],
    ['Phone Control','Phone settings and apps'],
     ['Wake Word','Hey MOON hands-free listener'],
    ['App Update','<svg viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 17v4h16v-4"/></svg>']
@@ -949,7 +1065,7 @@ body.ready .head{pointer-events:auto}
   var drawerContent=pop.querySelector('.moon-drawer-content');
   var drawerSections=[
     {title:'MOON',start:0,end:6},
-    {title:'PERSONAL & SYSTEM',start:6,end:10}
+    {title:'PERSONAL & SYSTEM',start:6,end:11}
   ];
 
   drawerSections.forEach(function(section){
@@ -995,6 +1111,7 @@ body.ready .head{pointer-events:auto}
         setPop(false);
 
         if(it[0]==='Personal Settings') openPersonalSettings();
+        if(it[0]==='Voice Settings') openVoiceSettings();
         if(it[0]==='Settings') openGeminiSettings();
         if(it[0]==='App Update') openMoonUpdate();
         if(it[0]==='Phone Control') openPhoneControl();

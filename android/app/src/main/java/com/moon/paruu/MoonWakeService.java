@@ -16,6 +16,7 @@ public class MoonWakeService extends Service {
     private static final String CHANNEL = "moon_wake_channel";
     private static final int NOTIFICATION_ID = 7311;
     private volatile boolean running = false;
+    private volatile String detectedKeyword;
     private Thread worker;
     private AudioRecord recorder;
     private KeywordSpotter spotter;
@@ -59,6 +60,7 @@ public class MoonWakeService extends Service {
             startForeground(NOTIFICATION_ID, notification);
         }
 
+        detectedKeyword = null;
         running = true;
         worker = new Thread(this::listenLoop, "MoonWakeListener");
         worker.start();
@@ -70,7 +72,7 @@ public class MoonWakeService extends Service {
             NotificationChannel channel = new NotificationChannel(
                 CHANNEL, "MOON Wake Word", NotificationManager.IMPORTANCE_LOW
             );
-            channel.setDescription("Offline Hey MOON listening status");
+            channel.setDescription("Hey MOON wake listening status");
             getSystemService(NotificationManager.class).createNotificationChannel(channel);
         }
     }
@@ -90,7 +92,7 @@ public class MoonWakeService extends Service {
         return builder
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .setContentTitle("MOON Wake Word active")
-            .setContentText("Offline Hey MOON listening is on")
+            .setContentText("Hey MOON wake listening is on")
             .setOngoing(true)
             .addAction(android.R.drawable.ic_media_pause, "Stop", stopPending)
             .build();
@@ -205,11 +207,9 @@ public class MoonWakeService extends Service {
                     String keyword = spotter.getResult(stream).getKeyword();
 
                     if (keyword != null && !keyword.trim().isEmpty()) {
-                        Intent detected = new Intent(ACTION_DETECTED);
-                        detected.setPackage(getPackageName());
-                        detected.putExtra("keyword", keyword);
-                        sendBroadcast(detected);
-                        spotter.reset(stream);
+                        detectedKeyword = keyword;
+                        running = false;
+                        break;
                     }
                 }
             }
@@ -219,6 +219,14 @@ public class MoonWakeService extends Service {
             running = false;
             releaseAudio();
             releaseModels();
+
+            if (detectedKeyword != null && !detectedKeyword.trim().isEmpty()) {
+                Intent detected = new Intent(ACTION_DETECTED);
+                detected.setPackage(getPackageName());
+                detected.putExtra("keyword", detectedKeyword);
+                sendBroadcast(detected);
+            }
+
             stopForeground(true);
             stopSelf();
         }

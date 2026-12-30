@@ -814,6 +814,22 @@ body.ready .head{pointer-events:auto}
   sMic.addEventListener('click',toggleLive);
   mic.addEventListener('click',toggleLive);
 
+  /* Wake word starts Gemini Live only; no offline commands or offline TTS. */
+  var wakeStarting=false;
+  window.addEventListener('message',function(e){
+    if(e.source!==window.parent||e.origin!==location.origin)return;
+    if(e.data?.type!=='MOON_WAKE_DETECTED')return;
+    if(live||wakeStarting)return;
+
+    wakeStarting=true;
+    live=true;
+    micUI(true);
+    setCap('Hey MOON suna. Gemini se connect ho rahi hai...');
+    listen();
+
+    setTimeout(function(){wakeStarting=false},1500);
+  });
+
   /* keyboard: the real input is parked invisibly at the very top, so the browser never scrolls the page.
      The dashboard never moves; only the visible Ask bar rides on top of the keyboard and returns when it goes. */
   var LH=window.innerHeight,aw=document.querySelector('.askwrap'),baseB=0,shift=0,burst=0,vkH=0,reliable=false,focusT=0,
